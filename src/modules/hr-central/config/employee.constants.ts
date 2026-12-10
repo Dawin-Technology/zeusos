@@ -3,6 +3,8 @@
  * HR Central configuration constants
  */
 
+import type { WorkSchedule } from '../types/employee.types';
+
 // ============================================
 // Employee Number Generation
 // ============================================
@@ -72,16 +74,6 @@ export const LST_BANDS = [
 // ============================================
 // Work Schedule Defaults
 // ============================================
-
-export const DEFAULT_WORK_SCHEDULE = {
-  type: 'full_time' as const,
-  workDays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'] as const,
-  startTime: '08:00',
-  endTime: '17:00',
-  breakDuration: 60, // 1 hour
-  weeklyHours: 40,
-  isRemoteEligible: false,
-};
 
 // ============================================
 // Probation Configuration
@@ -214,6 +206,20 @@ export const UGANDA_REGIONS = {
  */
 export function getAllUgandaDistricts(): string[] {
   return Object.values(UGANDA_REGIONS).flat();
+}
+
+/**
+ * Statuses that end an engagement. They are terminal in
+ * VALID_STATUS_TRANSITIONS: a leaver comes back through reinstatement, which
+ * records a return date and a service-continuity decision. Payroll reads this
+ * too: a leaver is still payable for the months they worked.
+ */
+export const TERMINAL_EMPLOYMENT_STATUSES = ['terminated', 'resigned', 'retired'] as const;
+
+export type TerminalEmploymentStatus = (typeof TERMINAL_EMPLOYMENT_STATUSES)[number];
+
+export function isTerminalEmploymentStatus(status: string): status is TerminalEmploymentStatus {
+  return (TERMINAL_EMPLOYMENT_STATUSES as readonly string[]).includes(status);
 }
 
 /**
@@ -412,3 +418,43 @@ export function calculateNSSF(grossSalary: number): {
     total: employee + employer,
   };
 }
+
+// ============================================
+// Work schedule, companies, departments
+// ============================================
+
+/** The schedule a new employee starts on: Monday to Friday, 40 hours. */
+export const DEFAULT_WORK_SCHEDULE: WorkSchedule = {
+  type: 'full_time',
+  workDays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+  halfDays: [],
+  startTime: '08:00',
+  endTime: '17:00',
+  breakDuration: 60,
+  weeklyHours: 40,
+  isRemoteEligible: false,
+  overtimeEligible: false,
+};
+
+/**
+ * Where a person can be employed: the parent and the five brands, by their
+ * canonical ids (src/core/settings/types.ts). One list for every picker; the
+ * `employeeLifecycleAction` callable accepts exactly these.
+ */
+export const EMPLOYEE_COMPANY_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'zeus-group', label: 'Zeus Group (shared roles)' },
+  { id: 'zeus-the-agency', label: 'Zeus The Agency' },
+  { id: 'zeus-digital', label: 'Zeus Digital' },
+  { id: 'labyrinth', label: 'Labyrinth' },
+  { id: 'odd-gorilla', label: 'Odd Gorilla' },
+  { id: 'house-of-zeus', label: 'House of Zeus' },
+];
+
+/** A company's name; an id from before the canonical list reads as itself, humanised. */
+export function employeeCompanyLabel(id: string | null | undefined): string {
+  if (!id) return '\u2014';
+  const hit = EMPLOYEE_COMPANY_OPTIONS.find((c) => c.id === id);
+  return hit ? hit.label : id.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export { DEPARTMENT_OPTIONS, departmentLabel } from '@/shared/constants/departments';

@@ -452,7 +452,8 @@ export interface LeaveBalanceFilter {
 }
 
 export interface LeaveRequestFilter {
-  subsidiaryId: string;
+  /** Absent = every company. */
+  subsidiaryId?: string;
   departmentId?: string;
   employeeId?: string;
   status?: LeaveRequestStatus | LeaveRequestStatus[];

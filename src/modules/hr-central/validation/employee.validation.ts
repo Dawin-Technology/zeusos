@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { isValidJoiningDate, JOINING_DATE_RULE } from '../utils/joiningDate';
 
 // ============================================
 // Common Validations
@@ -183,7 +184,9 @@ export const createEmployeeSchema = z.object({
     location: z.string().min(1).max(100),
     isManagement: z.boolean().default(false),
   }),
-  joiningDate: z.string().datetime(),
+  // A real calendar day, never a silently defaulted 'today' (utils/joiningDate.ts).
+  joiningDate: z.string().refine((v) => isValidJoiningDate(v), JOINING_DATE_RULE),
+  overtimeEligible: z.boolean().optional(),
   
   // Optional fields
   personalEmail: z.string().email().optional(),
@@ -228,6 +231,9 @@ export const createEmployeeSchema = z.object({
 // ============================================
 
 export const updateEmployeeSchema = z.object({
+  // Corrects employmentDates.joiningDate (the form's edit mode).
+  joiningDate: z.string().refine((v) => isValidJoiningDate(v), JOINING_DATE_RULE).optional(),
+  overtimeEligible: z.boolean().optional(),
   firstName: z.string().min(2).max(50).optional(),
   middleName: z.string().max(50).optional().nullable(),
   lastName: z.string().min(2).max(50).optional(),
@@ -364,6 +370,10 @@ export const workScheduleSchema = z.object({
   weeklyHours: z.number().min(1).max(84),
   isRemoteEligible: z.boolean().default(false),
   remoteWorkDays: z.number().min(0).max(7).optional(),
+  halfDays: z.array(z.enum([
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'
+  ])).optional(),
+  overtimeEligible: z.boolean().optional(),
 });
 
 // ============================================
@@ -425,6 +435,29 @@ export const leaveEntitlementSchema = z.object({
 
 export type CreateEmployeeInputSchema = z.infer<typeof createEmployeeSchema>;
 export type UpdateEmployeeInputSchema = z.infer<typeof updateEmployeeSchema>;
+/**
+ * Reinstatement asks its own questions (which day the person is back, whether
+ * the break counts against their service), so it has its own schema. The
+ * server checks again; this is for the form.
+ */
+export const reinstateEmployeeSchema = z.object({
+  employeeId: z.string().min(1, 'Employee ID is required'),
+  reinstatementDate: z.string().datetime(),
+  newStatus: z.enum(['active', 'probation']),
+  serviceContinuity: z.enum(['continuous', 'break_in_service']),
+  reason: z.string().min(10, 'Reason must be at least 10 characters').max(500),
+  employmentType: z.enum([
+    'permanent', 'contract', 'probation', 'part_time',
+    'casual', 'intern', 'consultant',
+  ]).optional(),
+  basicSalary: z.number().positive().optional(),
+  restoreSystemAccess: z.boolean().optional(),
+  notes: z.string().max(2000).optional(),
+});
+
+export const validateReinstateEmployee = (data: unknown) =>
+  reinstateEmployeeSchema.parse(data);
+
 export type ChangeStatusInputSchema = z.infer<typeof changeStatusSchema>;
 export type TransferEmployeeInputSchema = z.infer<typeof transferEmployeeSchema>;
 

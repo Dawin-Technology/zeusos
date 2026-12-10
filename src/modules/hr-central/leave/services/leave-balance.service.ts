@@ -10,12 +10,9 @@ import {
   doc,
   getDoc,
   getDocs,
-  setDoc,
-  updateDoc,
   query,
   where,
-  Timestamp,
-  writeBatch,
+  Timestamp
 } from 'firebase/firestore';
 import { db } from '../../../../shared/services/firebase/firestore';
 import {
@@ -40,6 +37,8 @@ import {
   formatDateString,
   calculateAvailableBalance,
 } from '../utils/leave.utils';
+import { setDoc, updateDoc, writeBatch } from '@/shared/services/firebase/firestore-writes';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 // ============================================================================
 // Leave Balance Service
@@ -156,7 +155,7 @@ export async function getLeaveBalance(
 ): Promise<LeaveBalance | null> {
   const balanceId = `${employeeId}_${leaveYear}`;
   const docRef = doc(balancesRef, balanceId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   
   if (!docSnap.exists()) {
     return null;
@@ -522,7 +521,7 @@ export async function processCarryOver(
   // Initialize new year balance if not exists
   if (!toBalance) {
     // Get employee data (simplified - in real app, fetch from employees collection)
-    const employeeDoc = await getDoc(doc(db, 'employees', employeeId));
+    const employeeDoc = await withTimeout(getDoc(doc(db, 'employees', employeeId)), 'Load');
     const employee = employeeDoc.data();
     
     if (!employee) {
@@ -675,7 +674,7 @@ export async function getBalanceHistory(
     q = query(q, where('leaveType', '==', leaveType));
   }
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => d.data() as LeaveBalanceHistory);
 }
 
@@ -692,7 +691,7 @@ export async function getSubsidiaryBalances(
     where('leaveYear', '==', leaveYear)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => d.data() as LeaveBalance);
 }
 
