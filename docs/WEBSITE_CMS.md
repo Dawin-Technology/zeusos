@@ -1,0 +1,87 @@
+# Website CMS — content for the public Zeus Group website (DawinOS port)
+
+Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It manages what the public Zeus Group website says: its pages, the brands, work, figures, people, open roles, downloads and site details. The CMS ships first; **the website itself (its repository, its build and its Hosting site) does not exist yet** and is the follow-up. Until it does, content can be written, approved and published inside ZeusOS, and "Publish now" records that no build started.
+
+## The model
+
+`website_content/{id}` is the item. It carries a frozen `published` copy (what the site builds from), `pendingVersionId`, `status`, and for HR-sourced items `source.{positionId | employeeId}`. Its `versions` subcollection holds every draft: `draft → submitted → published`, or `rejected` / `withdrawn` / `superseded`.
+
+| Type | What it is | Where it comes from |
+|---|---|---|
+| `template` | one page's layout: `page--<pageKey>`, `data.sections[]` | Website → Pages |
+| `company` | a brand (or the group) | Website → Content |
+| `project` | a piece of work / case study | Website → Content |
+| `figure` | a number, with its source and as-of date | Website → Content |
+| `download` | a file to offer | Website → Content |
+| `settings` | a site detail (address, phone, social link) | Website → Settings |
+| `person` | a staff profile | **HR**: the employee's Website profile card |
+| `role` | a job advert | **HR**: a position posted on the website |
+
+Pages: `home`, `about`, `approach`, the five brand pages, `work`, `careers`, `contact`, `privacy`, `terms`, and `global` (header band, footer). Which section types a page may carry, their fields, and which are locked in place is one JSON registry, byte-identical on both sides and lockstep-tested: `functions/src/website/lib/websiteSections.json` ↔ `src/modules/website/constants/websiteSections.json`.
+
+## One write path
+
+Rules give parent-org staff read access and **no client any write**. Every change is a callable in `functions/src/website/` (europe-west1), decided by the pure `lib/websiteContentPlan.js`:
+
+| Callable | What it does |
+|---|---|
+| `saveWebsiteDraft` | creates the item or its working draft; records everyone who edits it in `editorUids` |
+| `discardWebsiteDraft` | drops an unsubmitted draft |
+| `submitWebsiteContent` | checks the required fields and section references, then asks for approval |
+| `decideWebsiteContent` | approve (the version becomes `published`) or send back with a reason |
+| `unpublishWebsiteContent` | takes an item off the site at once |
+
+**Nobody approves a version they worked on** — creator, any editor, or submitter. One exception: the approver an admin names in Website → Settings (`systemSettings/websiteForms.advertApproverUid`) may approve their own page layout, HR-sourced role or HR-sourced person; the version is stamped `selfApprovedAs: 'named_approver'`. Coming off the site never waits for a reviewer.
+
+Access is parent-org: `websiteEditor()` in `websiteAccess.js` is `assertStaffCaller` + `assertParentOrgPrincipal`; the routes sit behind `ParentOrgGuard`; the manifest entry is in the PARENT list only.
+
+## Publish pipeline
+
+`onWebsiteContentPublishedChange` (a `published` copy changed), `publishWebsiteNow` (the button) and `scheduledWebsiteRebuild` (00:05 Africa/Kampala, so closing dates take effect) ask Cloud Build to run the `zeus-website-publish` trigger; one build at a time, a request during a build is queued once. `onWebsiteBuildEvent` (Pub/Sub `cloud-builds`) writes the outcome to `website_publish/status`, which Website → Settings shows. `previewWebsiteDraft` runs `zeus-website-preview` for one unapproved version onto a Hosting preview channel.
+
+One-time setup, once the website repository exists: `WEBSITE_REPO_OWNER=… WEBSITE_REPO_NAME=… bash scripts/website-publish/setup.sh` (service account, GitHub connection, both triggers). The site's build reads `website_content` where `published` is set.
+
+## Public forms
+
+Two HTTPS functions the website posts to. Both check the origin against `WEBSITE_ORIGINS` (`lib/websiteFormPlan.js`), carry a honeypot, and are rate-limited per address (`website_form_rate_limits`; 10 enquiries / 5 applications an hour).
+
+- **`websiteEnquiry`** — stores `website_enquiries/{key}` (the key dedupes a double submit), creates a CRM lead `crm_leads/lead_web_<key>` (source `INBOUND`, stage `PROSPECT`, `interestedBrandId` from the form) with the message as its first activity, and sends a bell notice to the triage owner named in Website → Settings, or to parent-org staff when nobody is named.
+- **`websiteApplication`** — takes the careers form and a CV (≤ 5 MB; PDF, Word or an image, checked by content, not by extension), stores the CV at `job-applications/{id}/cv.<ext>` (closed to every client) and the row in `job_applications` with reference `ZG-0001…`, links it to its position, and notifies parent-org staff. `getJobApplicationCvUrl` hands a 5-minute signed link. `scheduledJobApplicationRetention` deletes each application and its CV on its `deleteAfterMs` (3 / 6 / 12 / 24 months, default 6 — the careers form states it).
+
+No email is sent: ZeusOS has no email outbox yet (port stream N). Notices go to the bell.
+
+## Careers (HR Central)
+
+`job_positions/{id}` — `/hr/positions`, `/hr/positions/:id`, `/hr/applications`. Callables in `functions/src/hr-central/job-positions.js`, policy in `lib/jobPositionPlan.js`: `saveJobPosition` (numbers `JOB-<ZG|ZTA|ZD|LAB|OG|HOZ>-<YYYY>-<NNN>` from the closed `careers_counters`), `setJobPositionStatus` (`draft → open → closed | filled`), `setJobPositionPosted`, `linkJobApplication`.
+
+HR owns the position; the advert is a copy. `onJobPositionAdvertSync` submits `role--<positionId>` for approval when an open position is posted or its wording changes, and removes it **at once** when the position closes, fills or is taken off. `onJobAdvertChanged` copies the advert's state back onto the position; `scheduledJobPositionClosing` (00:15) closes positions past their closing date.
+
+## Staff profiles
+
+The **Website profile** card on an employee (`employees/{id}.websiteProfile`): consent, show on the website, name / role / bio overrides, tier (leadership · team), order, profile link, portrait address. `websitePersonSync` turns it into `person--<employeeId>` and submits it for approval; it publishes nothing unless consent **and** the switch are both true and the person is still employed (active, probation, on leave, notice period), and it removes the person at once when any of those stops holding. `employees.websiteState` shows where it stands. The rules let only parent-org staff change `websiteProfile` / `websiteState`.
+
+## Rules
+
+`website_content/{document=**}`, `website_publish`, `job_positions`, `job_applications`: read `isParentOrgPrincipal()`, no write. `website_enquiries`, `website_form_rate_limits`, `careers_counters`: no match block (closed). Storage `job-applications/**`: closed. Tests: `src/testing/rules/website-cms.test.ts`.
+
+## Not ported
+
+The in-app visual preview (a CSS twin of the Dawin site — the Zeus site has no design yet; the preview build covers it once the site exists), the media picker (an image field takes an https address), the case-study-from-project snapshot, per-module access grants, the role library and AI advert writer, the internal job description and its PDF, the Shopify team-member sync, and the inbox emails.
+
+## To confirm before go-live
+
+These were chosen without a Zeus website to read them from; each is one constant:
+
+- Form origins — `WEBSITE_ORIGINS` in `functions/src/website/lib/websiteFormPlan.js`: `zeus-group-website.web.app` / `.firebaseapp.com`, `zeusgroup.co.ug`, `www.zeusgroup.co.ug`.
+- Hosting site `zeus-group-website` — `HOSTING_SITE` in `websitePublish.js` and `SITE` in the setup script.
+- Trigger names `zeus-website-publish` / `zeus-website-preview` — `lib/websitePublishPlan.js` and the setup script.
+- Page list and section types — the registry JSON (both copies). `approach` ("Our approach") stands where DawinOS had its own philosophy page; `work` is new.
+- Application reference prefix `ZG-` — `lib/websiteApplicationPlan.js`.
+
+## Follow-ups
+
+1. The website repository: a static build that reads `website_content`, with `cloudbuild.yaml` and `cloudbuild.preview.yaml`, and the two forms posting to `websiteEnquiry` / `websiteApplication`.
+2. Run `scripts/website-publish/setup.sh`; create the Hosting site.
+3. Seed the page templates (each page opens in the editor with its locked sections when it has none, so this is a convenience).
+4. A media picker over the Asset Library for image fields and portraits.
+5. Email to the applicant and the triage owner once stream N lands.

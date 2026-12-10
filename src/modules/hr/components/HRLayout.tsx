@@ -39,6 +39,19 @@ const HR_TABS: TabNavItem[] = [
     path: '/hr/payroll',
     icon: 'DollarSign',
   },
+  // Careers (DawinOS port): parent-org pages; the route guard explains itself to anyone else.
+  {
+    id: 'positions',
+    label: 'Positions',
+    path: '/hr/positions',
+    icon: 'Briefcase',
+  },
+  {
+    id: 'applications',
+    label: 'Applications',
+    path: '/hr/applications',
+    icon: 'Inbox',
+  },
   {
     id: 'kpis',
     label: 'KPIs',

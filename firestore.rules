@@ -1702,7 +1702,12 @@ service cloud.firestore {
     match /employees/{employeeId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated(); // TODO: Restrict to isHR() after roles are configured
-      allow update: if isAuthenticated(); // Allow updates for now
+      // A person's public website profile (and the server's stamp of where it
+      // stands) is consent-bearing: only parent-org staff change it.
+      allow update: if isAuthenticated()
+        && (isParentOrgPrincipal()
+            || (resource != null
+                && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['websiteProfile', 'websiteState'])));
       allow delete: if isAdmin();
       
       // Audit subcollection
@@ -1713,21 +1718,10 @@ service cloud.firestore {
       }
     }
     
-    // Employees (legacy nested path)
-    match /hr/employees/{employeeId} {
-      allow read: if isAuthenticated() && (
-        isAdmin() || isHR() || resource.data.userId == request.auth.uid
-      );
-      allow create: if isHR() && 
-        hasRequiredFields(request.resource.data, ['personalInfo', 'employment', 'status']);
-      allow update: if isHR() || (
-        resource.data.userId == request.auth.uid &&
-        request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['contact', 'emergencyContact', 'updatedAt'])
-      );
-      allow delete: if isAdmin();
-    }
-    
+    // `match /hr/employees/{employeeId}` (DawinOS legacy nested path) removed:
+    // three segments name a collection, so it could never match a document.
+    // It made room for the Website CMS blocks (check-rules-complexity).
+
     // Employment Contracts
     match /hr/contracts/{contractId} {
       allow read: if isAuthenticated() && (
@@ -4223,6 +4217,49 @@ service cloud.firestore {
     match /memo_counters/{counterId} {
       allow read, write: if false;
     }
+
+    // ────────────────────────────────────────────────────────────────
+    // Website CMS + careers (DawinOS port — docs/WEBSITE_CMS.md)
+    //
+    // The public Zeus Group website's content. Parent-org staff read it;
+    // NOBODY writes from a client. Every change goes through a callable in
+    // functions/src/website/ (saveWebsiteDraft · submitWebsiteContent ·
+    // decideWebsiteContent · …), which is where "nobody approves a version
+    // they worked on" is enforced. The public forms write through HTTPS
+    // functions with the Admin SDK, so enquiries, applications and the rate
+    // limiter take no client write either.
+    // ────────────────────────────────────────────────────────────────
+    // read: parent-org staff; write: no client may (no allow). The wildcard
+    // covers the item and its `versions`.
+    match /website_content/{document=**} {
+      allow read: if isParentOrgPrincipal();
+    }
+
+    // The publish pipeline's status (`status`, `preview`).
+    // write: no client may (no allow)
+    match /website_publish/{docId} {
+      allow read: if isParentOrgPrincipal();
+    }
+
+    // `website_enquiries` (what the contact form received; each one also
+    // becomes a `crm_leads` doc) and `website_form_rate_limits` have no match
+    // block: no client reads or writes them, and what no allow grants is refused.
+
+    // Positions HR is hiring for, and the applications the careers form took
+    // (personal data: parent-org only; the CV is reached through a
+    // short-lived signed link from getJobApplicationCvUrl).
+    // write: no client may (no allow)
+    match /job_positions/{positionId} {
+      allow read: if isParentOrgPrincipal();
+    }
+
+    match /job_applications/{applicationId} {
+      allow read: if isParentOrgPrincipal();
+    }
+
+    // `careers_counters` (position numbers, application references) has no
+    // match block either: its own collection, closed, because the shared
+    // `counters` collection is client-writable.
 
     // ────────────────────────────────────────────────────────────────
     // AI platform layer (DawinOS stream D port — docs/AI_PLATFORM_LAYER.md).

@@ -432,6 +432,13 @@ service firebase.storage {
       allow write: if isAuthenticated() && isValidLargeFileSize();
     }
 
+    // CVs from the website's careers form (personal data). The server stores
+    // them and hands parent-org staff a short-lived signed link
+    // (getJobApplicationCvUrl); no client reads or writes the path.
+    match /job-applications/{applicationId}/{fileName} {
+      allow read, write: if false;
+    }
+
     // ============================================
     // ASSET LIBRARY (Phase 5.C — DAM-lite)
     // ============================================

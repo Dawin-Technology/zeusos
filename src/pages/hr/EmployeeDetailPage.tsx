@@ -47,6 +47,7 @@ import { cn } from '@/shared/lib/utils';
 import { useEmployee } from '@/modules/hr-central/hooks/useEmployee';
 import { RoleAssignmentSection } from '@/modules/hr-central/components/employees';
 import { SubsidiaryAllocationsCard } from '@/modules/hr-central/components/employees/SubsidiaryAllocationsCard';
+import { WebsiteProfileCard } from '@/modules/hr-central/components/employees/WebsiteProfileCard';
 import { employeeService } from '@/modules/hr-central/services/employee.service';
 import { useAuth } from '@/integration/store';
 import { useCurrentDawinUser, createUser, getUserByUid } from '@/core/settings';
@@ -157,6 +158,8 @@ export function EmployeeDetailPage() {
   const SUPER_USER_EMAILS = ['onzimai@zeusgroup.co.ug', 'onzimai@dawin.group'];
   const isSuperUser = authEmail ? SUPER_USER_EMAILS.includes(authEmail) : false;
   const canCreateUser = isAdmin || isSuperUser;
+  // The rules let parent-org staff change a website profile; admins are who this page can tell apart.
+  const canEditWebsiteProfile = isAdmin || isSuperUser;
 
   if (loading) {
     return (
@@ -424,6 +427,11 @@ export function EmployeeDetailPage() {
             employee={employee}
             onSaved={() => window.location.reload()}
           />
+
+          {/* Public profile on the Zeus Group website: parent-org staff only, as the rules say. */}
+          {canEditWebsiteProfile && (
+            <WebsiteProfileCard employee={employee} onSaved={() => window.location.reload()} />
+          )}
         </TabsContent>
 
         {/* Employment Tab */}

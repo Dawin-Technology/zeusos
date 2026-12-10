@@ -1,0 +1,1104 @@
+{
+ "pages": {
+  "home": {
+   "label": "Home",
+   "path": "/"
+  },
+  "about": {
+   "label": "About",
+   "path": "/about/"
+  },
+  "approach": {
+   "label": "Our approach",
+   "path": "/approach/"
+  },
+  "zeus-the-agency": {
+   "label": "Zeus The Agency",
+   "path": "/zeus-the-agency/"
+  },
+  "zeus-digital": {
+   "label": "Zeus Digital",
+   "path": "/zeus-digital/"
+  },
+  "labyrinth": {
+   "label": "Labyrinth",
+   "path": "/labyrinth/"
+  },
+  "odd-gorilla": {
+   "label": "Odd Gorilla",
+   "path": "/odd-gorilla/"
+  },
+  "house-of-zeus": {
+   "label": "House of Zeus",
+   "path": "/house-of-zeus/"
+  },
+  "work": {
+   "label": "Work",
+   "path": "/work/"
+  },
+  "careers": {
+   "label": "Careers",
+   "path": "/careers/"
+  },
+  "contact": {
+   "label": "Contact",
+   "path": "/contact/"
+  },
+  "privacy": {
+   "label": "Privacy notice",
+   "path": "/privacy/"
+  },
+  "terms": {
+   "label": "Terms",
+   "path": "/terms/"
+  },
+  "global": {
+   "label": "Header and footer",
+   "path": null
+  }
+ },
+ "types": {
+  "hero": {
+   "label": "Hero",
+   "pages": [
+    "home"
+   ],
+   "settings": [
+    {
+     "key": "line1",
+     "label": "Headline, line 1",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "line2",
+     "label": "Headline, line 2",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "intro",
+     "label": "Introduction",
+     "kind": "textarea",
+     "required": true
+    },
+    {
+     "key": "ctaLabel",
+     "label": "Button text",
+     "kind": "text"
+    },
+    {
+     "key": "image",
+     "label": "Image",
+     "kind": "image"
+    },
+    {
+     "key": "imageAlt",
+     "label": "Image description",
+     "kind": "text",
+     "help": "Read aloud to people who cannot see the image."
+    }
+   ],
+   "blocks": {
+    "label": "Rotating word",
+    "min": 1,
+    "fields": [
+     {
+      "key": "word",
+      "label": "Word",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "tone",
+      "label": "Colour",
+      "kind": "text",
+      "help": "A brand id (zeus-the-agency, zeus-digital, labyrinth, odd-gorilla, house-of-zeus) or group."
+     }
+    ]
+   }
+  },
+  "statement": {
+   "label": "Statement and figures",
+   "pages": [
+    "home"
+   ],
+   "source": "Figures come from approved Figure items.",
+   "settings": [
+    {
+     "key": "lead",
+     "label": "Statement",
+     "kind": "textarea",
+     "required": true
+    },
+    {
+     "key": "accent",
+     "label": "Statement, second colour",
+     "kind": "textarea"
+    },
+    {
+     "key": "note",
+     "label": "Note under the figures",
+     "kind": "text"
+    }
+   ]
+  },
+  "companies": {
+   "label": "Brands accordion",
+   "pages": [
+    "home"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "intro",
+     "label": "Introduction",
+     "kind": "textarea"
+    }
+   ],
+   "blocks": {
+    "label": "Brand",
+    "min": 1,
+    "fields": [
+     {
+      "key": "key",
+      "label": "Colour key",
+      "kind": "text",
+      "required": true,
+      "help": "A brand id: zeus-the-agency, zeus-digital, labyrinth, odd-gorilla, house-of-zeus."
+     },
+     {
+      "key": "short",
+      "label": "Name",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "badge",
+      "label": "Badge",
+      "kind": "text"
+     },
+     {
+      "key": "field",
+      "label": "Field of work",
+      "kind": "text"
+     },
+     {
+      "key": "long",
+      "label": "Description",
+      "kind": "textarea"
+     },
+     {
+      "key": "chips",
+      "label": "Tags",
+      "kind": "lines",
+      "help": "One per line."
+     },
+     {
+      "key": "facts",
+      "label": "Quick facts",
+      "kind": "rows",
+      "columns": [
+       {
+        "key": "k",
+        "label": "Label"
+       },
+       {
+        "key": "v",
+        "label": "Value"
+       }
+      ]
+     },
+     {
+      "key": "cta",
+      "label": "Button text",
+      "kind": "text"
+     },
+     {
+      "key": "href",
+      "label": "Button link",
+      "kind": "text"
+     },
+     {
+      "key": "image",
+      "label": "Image",
+      "kind": "image"
+     },
+     {
+      "key": "imageAlt",
+      "label": "Image description",
+      "kind": "text",
+      "help": "Read aloud to people who cannot see the image."
+     }
+    ]
+   }
+  },
+  "pillars": {
+   "label": "Standard and quote",
+   "pages": [
+    "home"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "quote",
+     "label": "Quote",
+     "kind": "textarea"
+    },
+    {
+     "key": "quoteBy",
+     "label": "Quote attribution",
+     "kind": "text"
+    },
+    {
+     "key": "quoteByRef",
+     "label": "Quote by (person)",
+     "kind": "ref",
+     "help": "Takes the name and title from this person, so a changed title updates here too.",
+     "refType": "person"
+    },
+    {
+     "key": "linkLabel",
+     "label": "Link text",
+     "kind": "text"
+    },
+    {
+     "key": "linkHref",
+     "label": "Link",
+     "kind": "text"
+    }
+   ],
+   "blocks": {
+    "label": "Pillar",
+    "fields": [
+     {
+      "key": "icon",
+      "label": "Icon",
+      "kind": "text",
+      "help": "A Material Symbols name, for example groups."
+     },
+     {
+      "key": "n",
+      "label": "Number",
+      "kind": "text"
+     },
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "body",
+      "label": "Text",
+      "kind": "textarea"
+     }
+    ]
+   }
+  },
+  "recent_work": {
+   "label": "Recent work",
+   "pages": [
+    "home"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ],
+   "blocks": {
+    "label": "Work item",
+    "min": 1,
+    "help": "The first one is shown large.",
+    "fields": [
+     {
+      "key": "projectRef",
+      "label": "Project",
+      "kind": "ref",
+      "help": "Takes the title, description and image from this approved work item.",
+      "refType": "project"
+     },
+     {
+      "key": "co",
+      "label": "Company",
+      "kind": "text"
+     },
+     {
+      "key": "tone",
+      "label": "Colour",
+      "kind": "text",
+      "help": "A brand id (zeus-the-agency, zeus-digital, labyrinth, odd-gorilla, house-of-zeus) or group."
+     },
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text"
+     },
+     {
+      "key": "meta",
+      "label": "Short description",
+      "kind": "text"
+     },
+     {
+      "key": "href",
+      "label": "Link",
+      "kind": "text"
+     },
+     {
+      "key": "image",
+      "label": "Image",
+      "kind": "image"
+     },
+     {
+      "key": "imageAlt",
+      "label": "Image description",
+      "kind": "text",
+      "help": "Read aloud to people who cannot see the image."
+     }
+    ]
+   }
+  },
+  "careers_band": {
+   "label": "Careers band",
+   "pages": [
+    "home"
+   ],
+   "source": "The number of open roles is counted from the approved roles.",
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "note",
+     "label": "Text after the count",
+     "kind": "text"
+    },
+    {
+     "key": "ctaLabel",
+     "label": "Button text",
+     "kind": "text"
+    }
+   ]
+  },
+  "about_intro": {
+   "label": "About introduction",
+   "pages": [
+    "about"
+   ],
+   "settings": [
+    {
+     "key": "headline",
+     "label": "Headline",
+     "kind": "textarea",
+     "required": true
+    },
+    {
+     "key": "vision",
+     "label": "Vision",
+     "kind": "textarea"
+    },
+    {
+     "key": "mission",
+     "label": "Mission",
+     "kind": "textarea"
+    }
+   ]
+  },
+  "values": {
+   "label": "Values",
+   "pages": [
+    "about"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ],
+   "blocks": {
+    "label": "Value",
+    "fields": [
+     {
+      "key": "icon",
+      "label": "Icon",
+      "kind": "text",
+      "help": "A Material Symbols name, for example groups."
+     },
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "body",
+      "label": "Text",
+      "kind": "textarea"
+     }
+    ]
+   }
+  },
+  "structure": {
+   "label": "Group structure",
+   "pages": [
+    "about"
+   ],
+   "source": "The brands come from the Brand items.",
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "rootName",
+     "label": "Group name",
+     "kind": "text"
+    },
+    {
+     "key": "rootNote",
+     "label": "Group description",
+     "kind": "text"
+    },
+    {
+     "key": "note",
+     "label": "Note",
+     "kind": "text"
+    }
+   ]
+  },
+  "people": {
+   "label": "People",
+   "pages": [
+    "about",
+    "approach",
+    "zeus-the-agency",
+    "zeus-digital",
+    "labyrinth",
+    "odd-gorilla",
+    "house-of-zeus"
+   ],
+   "source": "People come from approved Person items, which HR staff profiles keep up to date.",
+   "repeatable": true,
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "tier",
+     "label": "Which people",
+     "kind": "text",
+     "help": "leadership, team, or empty for everyone."
+    },
+    {
+     "key": "companyId",
+     "label": "Only this company",
+     "kind": "text",
+     "help": "A brand id, for example zeus-digital. Empty for the whole Group."
+    },
+    {
+     "key": "note",
+     "label": "Note",
+     "kind": "text"
+    }
+   ]
+  },
+  "governance": {
+   "label": "Governance",
+   "pages": [
+    "about"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ],
+   "blocks": {
+    "label": "Item",
+    "fields": [
+     {
+      "key": "icon",
+      "label": "Icon",
+      "kind": "text",
+      "help": "A Material Symbols name, for example groups."
+     },
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "body",
+      "label": "Text",
+      "kind": "textarea"
+     },
+     {
+      "key": "note",
+      "label": "Small note",
+      "kind": "text"
+     }
+    ]
+   }
+  },
+  "profiles": {
+   "label": "Credentials and downloads",
+   "pages": [
+    "about"
+   ],
+   "source": "Files come from approved Download items.",
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "intro",
+     "label": "Introduction",
+     "kind": "text"
+    }
+   ]
+  },
+  "line_statement": {
+   "label": "Statement line",
+   "pages": [
+    "about",
+    "approach"
+   ],
+   "repeatable": true,
+   "settings": [
+    {
+     "key": "icon",
+     "label": "Icon",
+     "kind": "text",
+     "help": "A Material Symbols name, for example groups."
+    },
+    {
+     "key": "body",
+     "label": "Text",
+     "kind": "textarea",
+     "required": true
+    }
+   ]
+  },
+  "dark_headline": {
+   "label": "Page headline",
+   "pages": [
+    "approach"
+   ],
+   "settings": [
+    {
+     "key": "headline",
+     "label": "Headline",
+     "kind": "textarea",
+     "required": true
+    }
+   ]
+  },
+  "letter": {
+   "label": "Letter",
+   "pages": [
+    "approach"
+   ],
+   "settings": [
+    {
+     "key": "signerRef",
+     "label": "Signed by (person)",
+     "kind": "ref",
+     "help": "Takes the name, title and portrait from this person.",
+     "refType": "person"
+    },
+    {
+     "key": "signer",
+     "label": "Signed by (typed)",
+     "kind": "text",
+     "help": "Used only when no person is linked."
+    },
+    {
+     "key": "signerTitle",
+     "label": "Title (typed)",
+     "kind": "text"
+    },
+    {
+     "key": "image",
+     "label": "Image",
+     "kind": "image"
+    },
+    {
+     "key": "imageAlt",
+     "label": "Image description",
+     "kind": "text",
+     "help": "Read aloud to people who cannot see the image."
+    },
+    {
+     "key": "label",
+     "label": "Small heading",
+     "kind": "text"
+    },
+    {
+     "key": "lead",
+     "label": "Opening paragraph",
+     "kind": "textarea"
+    },
+    {
+     "key": "paragraphs",
+     "label": "Other paragraphs",
+     "kind": "lines",
+     "help": "One per line."
+    }
+   ]
+  },
+  "commitments": {
+   "label": "Commitments",
+   "pages": [
+    "approach"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ],
+   "blocks": {
+    "label": "Commitment",
+    "fields": [
+     {
+      "key": "icon",
+      "label": "Icon",
+      "kind": "text",
+      "help": "A Material Symbols name, for example groups."
+     },
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "body",
+      "label": "Text",
+      "kind": "textarea"
+     }
+    ]
+   }
+  },
+  "closing": {
+   "label": "Closing call to action",
+   "pages": [
+    "approach",
+    "about",
+    "work",
+    "careers",
+    "zeus-the-agency",
+    "zeus-digital",
+    "labyrinth",
+    "odd-gorilla",
+    "house-of-zeus"
+   ],
+   "repeatable": true,
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "body",
+     "label": "Text",
+     "kind": "textarea"
+    },
+    {
+     "key": "primaryLabel",
+     "label": "Main button text",
+     "kind": "text"
+    },
+    {
+     "key": "primaryHref",
+     "label": "Main button link",
+     "kind": "text"
+    },
+    {
+     "key": "secondaryLabel",
+     "label": "Second button text",
+     "kind": "text"
+    },
+    {
+     "key": "secondaryHref",
+     "label": "Second button link",
+     "kind": "text"
+    }
+   ]
+  },
+  "company_hero": {
+   "label": "Brand header",
+   "pages": [
+    "zeus-the-agency",
+    "zeus-digital",
+    "labyrinth",
+    "odd-gorilla",
+    "house-of-zeus"
+   ],
+   "settings": [
+    {
+     "key": "headline",
+     "label": "Headline",
+     "kind": "textarea",
+     "required": true
+    },
+    {
+     "key": "intro",
+     "label": "Introduction",
+     "kind": "textarea",
+     "required": true
+    },
+    {
+     "key": "cta",
+     "label": "Button text",
+     "kind": "text"
+    },
+    {
+     "key": "image",
+     "label": "Image",
+     "kind": "image"
+    },
+    {
+     "key": "imageAlt",
+     "label": "Image description",
+     "kind": "text",
+     "help": "Read aloud to people who cannot see the image."
+    }
+   ],
+   "blocks": {
+    "label": "Quick fact",
+    "fields": [
+     {
+      "key": "k",
+      "label": "Label",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "v",
+      "label": "Value",
+      "kind": "text"
+     }
+    ]
+   }
+  },
+  "services": {
+   "label": "Services",
+   "pages": [
+    "zeus-the-agency",
+    "zeus-digital",
+    "labyrinth",
+    "odd-gorilla",
+    "house-of-zeus"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ],
+   "blocks": {
+    "label": "Service",
+    "fields": [
+     {
+      "key": "icon",
+      "label": "Icon",
+      "kind": "text",
+      "help": "A Material Symbols name, for example groups."
+     },
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "body",
+      "label": "Text",
+      "kind": "textarea"
+     }
+    ]
+   }
+  },
+  "company_work": {
+   "label": "Brand work",
+   "pages": [
+    "zeus-the-agency",
+    "zeus-digital",
+    "labyrinth",
+    "odd-gorilla",
+    "house-of-zeus"
+   ],
+   "source": "Work comes from approved Work items for this brand.",
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ]
+  },
+  "steps": {
+   "label": "Steps",
+   "pages": [
+    "zeus-the-agency",
+    "zeus-digital",
+    "labyrinth",
+    "odd-gorilla",
+    "house-of-zeus",
+    "careers"
+   ],
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    }
+   ],
+   "blocks": {
+    "label": "Step",
+    "fields": [
+     {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "required": true
+     },
+     {
+      "key": "body",
+      "label": "Text",
+      "kind": "textarea"
+     }
+    ]
+   }
+  },
+  "page_heading": {
+   "label": "Page heading",
+   "pages": [
+    "work",
+    "careers"
+   ],
+   "settings": [
+    {
+     "key": "headline",
+     "label": "Headline",
+     "kind": "textarea",
+     "required": true
+    },
+    {
+     "key": "intro",
+     "label": "Introduction",
+     "kind": "textarea"
+    }
+   ]
+  },
+  "open_roles": {
+   "label": "Open roles",
+   "pages": [
+    "careers"
+   ],
+   "locked": true,
+   "source": "Roles come from approved Job role items.",
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "note",
+     "label": "Note",
+     "kind": "text"
+    },
+    {
+     "key": "generalTitle",
+     "label": "General application heading",
+     "kind": "text"
+    },
+    {
+     "key": "generalBody",
+     "label": "General application text",
+     "kind": "text",
+     "help": "The retention period from Settings is added at the end."
+    }
+   ]
+  },
+  "scam_notice": {
+   "label": "Job scam warning",
+   "pages": [
+    "careers"
+   ],
+   "locked": true,
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "body",
+     "label": "Text",
+     "kind": "textarea",
+     "required": true,
+     "help": "The contact address is added at the end."
+    }
+   ]
+  },
+  "contact_form": {
+   "label": "Enquiry form",
+   "pages": [
+    "contact"
+   ],
+   "locked": true,
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "replyNote",
+     "label": "Note beside the button",
+     "kind": "text"
+    },
+    {
+     "key": "successBody",
+     "label": "Message after sending",
+     "kind": "text"
+    },
+    {
+     "key": "emailTitle",
+     "label": "Email card heading",
+     "kind": "text"
+    },
+    {
+     "key": "repliesBody",
+     "label": "Replies text",
+     "kind": "text"
+    }
+   ]
+  },
+  "legal": {
+   "label": "Legal text",
+   "pages": [
+    "privacy",
+    "terms"
+   ],
+   "locked": true,
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "paragraphs",
+     "label": "Paragraphs",
+     "kind": "lines",
+     "required": true,
+     "help": "One per line."
+    }
+   ]
+  },
+  "contact_band": {
+   "label": "Contact band",
+   "pages": [
+    "global"
+   ],
+   "locked": true,
+   "settings": [
+    {
+     "key": "title",
+     "label": "Heading",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "body",
+     "label": "Text",
+     "kind": "textarea"
+    },
+    {
+     "key": "ctaLabel",
+     "label": "Button text",
+     "kind": "text"
+    }
+   ]
+  },
+  "footer": {
+   "label": "Footer",
+   "pages": [
+    "global"
+   ],
+   "locked": true,
+   "settings": [
+    {
+     "key": "inboxNote",
+     "label": "Note under the email address",
+     "kind": "text"
+    }
+   ]
+  },
+  "all_work": {
+   "label": "All work",
+   "pages": [
+    "work"
+   ],
+   "source": "Work comes from approved Work items, across every brand.",
+   "settings": [
+    {
+     "key": "title",
+     "label": "Title",
+     "kind": "text",
+     "required": true
+    },
+    {
+     "key": "intro",
+     "label": "Introduction",
+     "kind": "textarea"
+    }
+   ]
+  }
+ }
+}

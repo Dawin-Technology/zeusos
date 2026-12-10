@@ -107,6 +107,17 @@ const MemosLayout      = lazyWithRetry(() => import('@/modules/memos/components/
 const MemoRegisterPage = lazyWithRetry(() => import('@/modules/memos/pages/MemoRegisterPage'));
 const MemoEditorPage   = lazyWithRetry(() => import('@/modules/memos/pages/MemoEditorPage'));
 const MemoDetailPage   = lazyWithRetry(() => import('@/modules/memos/pages/MemoDetailPage'));
+// Website CMS (DawinOS port) — content for the public Zeus Group website.
+const WebsiteLayout            = lazyWithRetry(() => import('@/modules/website/components/WebsiteLayout'));
+const WebsitePagesPage         = lazyWithRetry(() => import('@/modules/website/pages/WebsitePagesPage'));
+const WebsitePageEditorPage    = lazyWithRetry(() => import('@/modules/website/pages/WebsitePageEditorPage'));
+const WebsiteContentListPage   = lazyWithRetry(() => import('@/modules/website/pages/WebsiteContentListPage'));
+const WebsiteContentEditorPage = lazyWithRetry(() => import('@/modules/website/pages/WebsiteContentEditorPage'));
+const WebsiteSettingsPage      = lazyWithRetry(() => import('@/modules/website/pages/WebsiteSettingsPage'));
+// Careers (DawinOS port) — positions HR opens, their website adverts, applications.
+const JobPositionsPage      = lazyWithRetry(() => import('@/modules/hr-central/careers/pages/JobPositionsPage'));
+const JobPositionDetailPage = lazyWithRetry(() => import('@/modules/hr-central/careers/pages/JobPositionDetailPage'));
+const JobApplicationsPage   = lazyWithRetry(() => import('@/modules/hr-central/careers/pages/JobApplicationsPage'));
 // AI usage & cost (DawinOS stream D port) — the ledger's rollups and the spend policy.
 const AiUsagePage      = lazyWithRetry(() => import('@/modules/admin/pages/AiUsagePage'));
 // Approvals — port stream F. Unified inbox over the existing approval
@@ -443,6 +454,11 @@ export const router = createBrowserRouter([
           { path: 'role-profiles',                  element: <ParentOrgGuard><RoleProfilesListPage /></ParentOrgGuard> },
           { path: 'role-profiles/:id',              element: <ParentOrgGuard><RoleProfileDetailPage /></ParentOrgGuard> },
           { path: 'role-assignments',               element: <ParentOrgGuard><RoleAssignmentsListPage /></ParentOrgGuard> },
+          // Careers (DawinOS port) — parent-org only, like the callables and rules.
+          { path: 'positions',                      element: <ParentOrgGuard><JobPositionsPage /></ParentOrgGuard> },
+          { path: 'positions/new',                  element: <ParentOrgGuard><JobPositionDetailPage /></ParentOrgGuard> },
+          { path: 'positions/:positionId',          element: <ParentOrgGuard><JobPositionDetailPage /></ParentOrgGuard> },
+          { path: 'applications',                   element: <ParentOrgGuard><JobApplicationsPage /></ParentOrgGuard> },
         ],
       },
 
@@ -604,6 +620,23 @@ export const router = createBrowserRouter([
       // scope may read; the collections' rules enforce the same split, so
       // NO ParentOrgGuard (it would block brand leads from their ECD rungs).
       { path: 'approvals',           element: <PageWrapper><ApprovalsInboxPage /></PageWrapper> },
+
+      // Website CMS (DawinOS port) — the public Zeus Group website's pages and
+      // content. Parent-org staff edit; every write goes through a callable and
+      // a second person approves (docs/WEBSITE_CMS.md).
+      {
+        path: 'website',
+        element: <PageWrapper><ParentOrgGuard><WebsiteLayout /></ParentOrgGuard></PageWrapper>,
+        children: [
+          { index: true,              element: <WebsitePagesPage /> },
+          { path: 'content',          element: <WebsiteContentListPage /> },
+          { path: 'pages/:pageKey',   element: <WebsitePageEditorPage /> },
+          { path: 'awaiting',         element: <WebsiteContentListPage awaiting /> },
+          { path: 'new',              element: <WebsiteContentEditorPage /> },
+          { path: 'settings',         element: <WebsiteSettingsPage /> },
+          { path: ':contentId',       element: <WebsiteContentEditorPage /> },
+        ],
+      },
 
       // Memos (DawinOS stream G port) — the register, the author's own memos,
       // what is waiting on me, the editor and the memo as filed. Everyone
