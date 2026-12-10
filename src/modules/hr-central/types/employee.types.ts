@@ -442,6 +442,35 @@ export interface SubsidiaryAllocation {
   allocationPercent: number; // 0–100, the array must sum to 100
 }
 
+export type WebsiteTier = 'leadership' | 'team';
+
+/**
+ * A person's public profile on the Zeus Group website. Nothing goes public
+ * unless BOTH showOnWebsite and consentGiven are true (consent fails closed),
+ * and then only after a second person approves it in Website.
+ */
+export interface EmployeeWebsiteProfile {
+  showOnWebsite: boolean;
+  /** The employee agreed to their name, role, bio and portrait being public. */
+  consentGiven: boolean;
+  consentRecordedAt?: Timestamp;
+  consentRecordedBy?: string;
+  consentRecordedByName?: string;
+  /** Who last saved this profile: they cannot approve the website's copy. */
+  updatedBy?: string;
+  /** Defaults to preferredName / firstName + lastName. */
+  displayName?: string;
+  /** Defaults to position.title. */
+  role?: string;
+  bio?: string;
+  tier: WebsiteTier;
+  /** 1–30; unranked people come after the ranked ones. */
+  sortOrder?: number;
+  profileUrl?: string;
+  /** An https image address. */
+  portraitUrl?: string;
+}
+
 export interface Employee {
   // Identifiers
   id: EmployeeId;
@@ -466,6 +495,11 @@ export interface Employee {
   nationality: string;
   religion?: string;
   photoUrl?: string;
+
+  /** Opt-in public profile for the Zeus Group website (docs/WEBSITE_CMS.md). */
+  websiteProfile?: EmployeeWebsiteProfile;
+  /** Where the profile stands on the website. Written by the server only. */
+  websiteState?: 'none' | 'pending' | 'live' | 'live_change_pending';
   
   // Contact Information
   email: string;

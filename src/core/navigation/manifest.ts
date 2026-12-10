@@ -153,6 +153,9 @@ export const NAV_MANIFEST_PARENT: NavItem[] = [
   // Memos (DawinOS stream G port) — written decision records, routed to the
   // people they name and signed; universal, like Comms.
   { moduleId: 'memos',             label: 'Memos',                     icon: 'FileText',        routePath: '/memos' },
+  // Website CMS (DawinOS port) — the public Zeus Group website's content;
+  // parent-org only (the route, the callables and the rules all say so).
+  { moduleId: 'website',           label: 'Website',                   icon: 'Globe',           routePath: '/website' },
   { moduleId: 'admin',             label: 'Admin',                     icon: 'Settings',        routePath: '/admin/users' },
   // API Keys: the integration-secrets surface where ANTHROPIC / GEMINI / Meta /
   // QBO keys are entered (Settings → Integrations also links here). Surfaced

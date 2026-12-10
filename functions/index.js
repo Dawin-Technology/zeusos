@@ -4830,6 +4830,22 @@ const { memoAction, draftMemoSection } = require('./src/memos');
 exports.memoAction = memoAction;
 exports.draftMemoSection = draftMemoSection;
 
+// ─── Website CMS (DawinOS Website module port — docs/WEBSITE_CMS.md) ────────
+// `website_content/{id}` + `versions` is the group website's content. The five
+// content callables are its only writers (rules: read-only for every client),
+// and nobody who shaped a version approves it. A change of approved version
+// starts the site's Cloud Build trigger (`website_publish/status`); the trigger
+// does not exist until scripts/website-publish/setup.sh is run against a site
+// repo, and until then a start records NOT_STARTED and nothing else is affected.
+// `websiteEnquiry` / `websiteApplication` are the site's public form endpoints
+// (rate-limited, origin-checked): a `crm_leads` lead, and a `job_applications`
+// row with a CV no client can reach. `websitePersonSync` keeps a consenting
+// employee's `person` item; the job-position callables keep a posted job's
+// `role` advert. Both go through the same approval; coming off is immediate.
+const website = require('./src/website');
+const jobPositions = require('./src/hr-central/job-positions');
+Object.assign(exports, website, jobPositions);
+
 // ─── AI platform layer (DawinOS stream D port — docs/AI_PLATFORM_LAYER.md) ───
 // Every model call is recorded to `ai_usage_events` at the client boundaries
 // (utils/claudeClient, ai/_anthropic, utils/geminiClient) and attributed by

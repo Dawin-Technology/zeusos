@@ -18,7 +18,6 @@
     "update [ownerId] isExecutive() || (isAuthenticated() && resource.data.ownerId == request.auth.uid)",
     "update [assignedTo] isAuthenticated() && ( isAdmin() || resource.data.assignedTo == request.auth.uid || isCreator() )",
     "update [assignedTo] isAdmin() || isHR() || resource.data.assignedTo == request.auth.uid",
-    "update [resource.data passed to a function] isHR() || ( resource.data.userId == request.auth.uid && request.resource.data.diff(resource.data).af",
     "update [reviewerId] isHR() || resource.data.reviewerId == request.auth.uid",
     "update [submittedBy] isFinance() || resource.data.submittedBy == request.auth.uid",
     "update [employeeId, managerId] isHR() || resource.data.employeeId == request.auth.uid || resource.data.managerId == request.auth.ui",
