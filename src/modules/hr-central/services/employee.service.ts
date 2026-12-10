@@ -20,7 +20,9 @@ import {
   QueryConstraint,
   increment,
 } from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { db } from '../../../shared/services/firebase/firestore';
+import { app } from '@/shared/services/firebase';
 import {
   Employee,
   EmployeeSummary,
@@ -30,6 +32,8 @@ import {
   UpdateEmployeeInput,
   ChangeEmployeeStatusInput,
   TransferEmployeeInput,
+  ReinstateEmployeeInput,
+  FinalSettlementInput,
   EmployeeFilters,
   EmployeeSort,
   EmployeeListResult,
@@ -41,18 +45,20 @@ import {
 import {
   EMPLOYEE_NUMBER_CONFIG,
   DEFAULT_LEAVE_ENTITLEMENTS,
-  VALID_STATUS_TRANSITIONS,
+  DEFAULT_WORK_SCHEDULE,
   HR_CENTRAL_CONFIG,
   PROBATION_CONFIG,
-  NOTICE_PERIOD_CONFIG,
 } from '../config/employee.constants';
 import {
   validateCreateEmployee,
   validateUpdateEmployee,
   validateStatusChange,
   validateTransfer,
+  validateReinstateEmployee,
 } from '../validation/employee.validation';
 import { SubsidiaryId, DepartmentId } from '../../intelligence/config/constants';
+import { parseJoiningDate } from '../utils/joiningDate';
+import { departmentLabel } from '@/shared/constants/departments';
 
 // ============================================
 // Collection References
@@ -229,16 +235,6 @@ function generateSearchTerms(employee: Partial<Employee>): string[] {
   return [...new Set(terms)];
 }
 
-function formatDepartmentLabel(departmentId: string): string {
-  if (!departmentId) return '';
-  return departmentId
-    .replace(/[-_]+/g, ' ')
-    .split(' ')
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ');
-}
-
 // ============================================
 // CRUD Operations
 // ============================================
@@ -338,13 +334,8 @@ export async function createEmployee(
       probationEndDate,
     },
     workSchedule: {
-      type: 'full_time',
-      workDays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
-      startTime: '08:00',
-      endTime: '17:00',
-      breakDuration: 60,
-      weeklyHours: 40,
-      isRemoteEligible: false,
+      ...DEFAULT_WORK_SCHEDULE,
+      overtimeEligible: validatedInput.overtimeEligible === true,
     },
     
     // Statutory (Uganda)
@@ -688,6 +679,45 @@ export async function updateEmployee(
   if (validatedInput.dateOfBirth) {
     updates.dateOfBirth = Timestamp.fromDate(new Date(validatedInput.dateOfBirth));
   }
+
+  // Overtime eligibility sits inside workSchedule: merge, never replace the schedule.
+  if (typeof validatedInput.overtimeEligible === 'boolean'
+      && validatedInput.overtimeEligible !== (employee.workSchedule?.overtimeEligible === true)) {
+    updates.workSchedule = {
+      ...(employee.workSchedule ?? DEFAULT_WORK_SCHEDULE),
+      ...(updates.workSchedule ?? {}),
+      overtimeEligible: validatedInput.overtimeEligible,
+    };
+    changes.push({
+      field: 'workSchedule.overtimeEligible',
+      oldValue: employee.workSchedule?.overtimeEligible === true,
+      newValue: validatedInput.overtimeEligible,
+    });
+  }
+
+  // Joining date lives under employmentDates: read-merge the map (a plain field
+  // write would drop the probation and confirmation dates) and audit it.
+  if (validatedInput.joiningDate) {
+    const parsed = parseJoiningDate(validatedInput.joiningDate);
+    if (!parsed.ok) {
+      throw new Error(parsed.reason);
+    }
+    const current = employee.employmentDates?.joiningDate;
+    const currentMs = current && typeof (current as { toDate?: unknown }).toDate === 'function'
+      ? (current as Timestamp).toDate().getTime()
+      : null;
+    if (currentMs !== parsed.date.getTime()) {
+      updates.employmentDates = {
+        ...(employee.employmentDates ?? {}),
+        joiningDate: Timestamp.fromDate(parsed.date),
+      };
+      changes.push({
+        field: 'employmentDates.joiningDate',
+        oldValue: currentMs === null ? null : new Date(currentMs).toISOString(),
+        newValue: parsed.iso,
+      });
+    }
+  }
   
   // Regenerate search terms
   const updatedEmployee = { ...employee, ...updates };
@@ -814,146 +844,37 @@ export async function deleteEmployee(
 // ============================================
 
 /**
- * Change employee status
+ * An employee's standing (status, service history, promotion or transfer, the
+ * final-settlement instruction) is written by ONE place: the
+ * `employeeLifecycleAction` callable (functions/src/hr-central/employee-lifecycle.js).
+ * Rules refuse those fields from a client. The functions below validate for the
+ * form, hand the decision to the server, then re-read the record.
+ */
+const lifecycleFunctions = getFunctions(app, 'europe-west1');
+
+async function runLifecycleAction(
+  action: 'changeStatus' | 'reinstate' | 'transfer' | 'recordFinalSettlement',
+  employeeId: EmployeeId,
+  input: object,
+): Promise<Employee> {
+  await httpsCallable(lifecycleFunctions, 'employeeLifecycleAction')({ ...input, action, employeeId });
+  const employee = await getEmployee(employeeId);
+  if (!employee) {
+    throw new Error(`Employee ${employeeId} not found`);
+  }
+  return employee;
+}
+
+/**
+ * Change employee status. `_changedBy` is kept for callers; the server takes
+ * the actor from the signed-in session.
  */
 export async function changeEmployeeStatus(
   input: ChangeEmployeeStatusInput,
-  changedBy: string
+  _changedBy?: string
 ): Promise<Employee> {
-  // Validate input
   const validatedInput = validateStatusChange(input);
-  
-  const employee = await getEmployee(validatedInput.employeeId);
-  if (!employee) {
-    throw new Error(`Employee ${validatedInput.employeeId} not found`);
-  }
-  
-  // Validate status transition
-  const allowedTransitions = VALID_STATUS_TRANSITIONS[employee.employmentStatus];
-  if (!allowedTransitions || !allowedTransitions.includes(validatedInput.newStatus)) {
-    throw new Error(
-      `Invalid status transition from ${employee.employmentStatus} to ${validatedInput.newStatus}` 
-    );
-  }
-  
-  const now = Timestamp.now();
-  const effectiveDate = Timestamp.fromDate(new Date(validatedInput.effectiveDate));
-  
-  // Build update object
-  const updates: Partial<Employee> = {
-    employmentStatus: validatedInput.newStatus,
-    updatedBy: changedBy,
-    updatedAt: now,
-  };
-  
-  // Handle status-specific updates
-  switch (validatedInput.newStatus) {
-    case 'active':
-      if (employee.employmentStatus === 'probation') {
-        updates.employmentType = 'permanent';
-        updates.employmentDates = {
-          ...employee.employmentDates,
-          confirmationDate: effectiveDate,
-        };
-      }
-      break;
-      
-    case 'notice_period':
-      const noticeDays = validatedInput.noticePeriodDays ||
-        NOTICE_PERIOD_CONFIG.byEmploymentType[employee.employmentType as keyof typeof NOTICE_PERIOD_CONFIG.byEmploymentType] || 30;
-      const exitDate = new Date(validatedInput.effectiveDate);
-      exitDate.setDate(exitDate.getDate() + noticeDays);
-      
-      updates.employmentDates = {
-        ...employee.employmentDates,
-        noticeDate: effectiveDate,
-        exitDate: Timestamp.fromDate(exitDate),
-      };
-      break;
-      
-    case 'terminated':
-    case 'resigned':
-    case 'retired':
-      updates.terminationReason = validatedInput.terminationReason;
-      updates.terminationNotes = validatedInput.notes;
-      updates.employmentDates = {
-        ...employee.employmentDates,
-        exitDate: effectiveDate,
-        lastWorkingDate: validatedInput.lastWorkingDate
-          ? Timestamp.fromDate(new Date(validatedInput.lastWorkingDate))
-          : effectiveDate,
-      };
-      
-      // Deactivate system access
-      if (employee.systemAccess) {
-        updates.systemAccess = {
-          ...employee.systemAccess,
-          isActive: false,
-        };
-      }
-      break;
-      
-    case 'suspended':
-      // Deactivate system access temporarily
-      if (employee.systemAccess) {
-        updates.systemAccess = {
-          ...employee.systemAccess,
-          isActive: false,
-        };
-      }
-      break;
-  }
-  
-  // Update Firestore
-  const employeeRef = doc(employeesRef, validatedInput.employeeId);
-  await updateDoc(employeeRef, updates);
-  
-  // Add audit entry
-  await addAuditEntry(validatedInput.employeeId, {
-    action: 'status_changed',
-    field: 'employmentStatus',
-    oldValue: employee.employmentStatus,
-    newValue: validatedInput.newStatus,
-    changedBy,
-    changedAt: now,
-    reason: validatedInput.reason,
-  });
-  
-  // Emit business event
-  await emitBusinessEvent({
-    eventType: `hr.employee.status.${validatedInput.newStatus}`,
-    eventCategory: 'hr',
-    source: {
-      type: 'module',
-      id: 'hr-central',
-      name: 'HR Central',
-    },
-    trigger: {
-      type: 'user',
-      id: changedBy,
-    },
-    payload: {
-      employeeId: validatedInput.employeeId,
-      employeeNumber: employee.employeeNumber,
-      employeeName: `${employee.firstName} ${employee.lastName}`,
-      previousStatus: employee.employmentStatus,
-      newStatus: validatedInput.newStatus,
-      effectiveDate: validatedInput.effectiveDate,
-      reason: validatedInput.reason,
-      terminationReason: validatedInput.terminationReason,
-      lastWorkingDate: validatedInput.lastWorkingDate,
-    },
-    metadata: {
-      subsidiaryId: employee.subsidiaryId,
-      departmentId: employee.position.departmentId,
-      priority: ['terminated', 'resigned', 'retired'].includes(validatedInput.newStatus)
-        ? 'high'
-        : 'medium',
-      isInternal: false,
-    },
-  });
-  
-  return { ...employee, ...updates } as Employee;
+  return runLifecycleAction('changeStatus', validatedInput.employeeId, validatedInput);
 }
 
 /**
@@ -984,116 +905,38 @@ export async function confirmEmployee(
  */
 export async function transferEmployee(
   input: TransferEmployeeInput,
-  transferredBy: string
+  _transferredBy?: string
 ): Promise<Employee> {
-  // Validate input
   const validatedInput = validateTransfer(input);
-  
-  const employee = await getEmployee(validatedInput.employeeId);
-  if (!employee) {
-    throw new Error(`Employee ${validatedInput.employeeId} not found`);
+  return runLifecycleAction('transfer', validatedInput.employeeId, validatedInput);
+}
+
+/**
+ * Reinstate someone who has left, on the SAME record: same employee number,
+ * same payslip history. The stint that ended keeps its dates; a new one opens.
+ */
+export async function reinstateEmployee(
+  input: ReinstateEmployeeInput,
+  _performedBy?: string
+): Promise<Employee> {
+  const validatedInput = validateReinstateEmployee(input);
+  return runLifecycleAction('reinstate', validatedInput.employeeId, validatedInput);
+}
+
+/**
+ * Record what to settle on a leaver's last payslip: leave days to pay out and
+ * whether outstanding balances are recovered in full. Inputs only; the money
+ * is worked out when the payslip is.
+ */
+export async function recordFinalSettlement(
+  employeeId: EmployeeId,
+  input: FinalSettlementInput,
+  _performedBy?: string
+): Promise<Employee> {
+  if (typeof input.leaveDaysToEncash === 'number' && input.leaveDaysToEncash < 0) {
+    throw new Error('Leave days to pay out cannot be negative.');
   }
-  
-  const now = Timestamp.now();
-  const effectiveDate = Timestamp.fromDate(new Date(validatedInput.effectiveDate));
-  
-  // Track old values for audit
-  const oldPosition = { ...employee.position };
-  const oldSubsidiary = employee.subsidiaryId;
-  
-  // Build update object
-  const updates: Partial<Employee> = {
-    updatedBy: transferredBy,
-    updatedAt: now,
-    employmentDates: {
-      ...employee.employmentDates,
-      lastPromotionDate: validatedInput.transferType === 'promotion' ? effectiveDate : employee.employmentDates.lastPromotionDate,
-    },
-  };
-  
-  // Update position
-  const newPosition = { ...employee.position };
-  if (validatedInput.newTitle) newPosition.title = validatedInput.newTitle;
-  if (validatedInput.newDepartmentId) newPosition.departmentId = validatedInput.newDepartmentId as DepartmentId;
-  if (validatedInput.newReportingTo !== undefined) newPosition.reportingTo = validatedInput.newReportingTo;
-  if (validatedInput.newLocation) newPosition.location = validatedInput.newLocation;
-  if (validatedInput.newGradeLevel) newPosition.gradeLevel = validatedInput.newGradeLevel;
-  
-  updates.position = newPosition;
-  
-  // Update subsidiary if changing
-  if (validatedInput.newSubsidiaryId) {
-    updates.subsidiaryId = validatedInput.newSubsidiaryId as SubsidiaryId;
-  }
-  
-  // Update manager direct reports
-  if (oldPosition.reportingTo !== newPosition.reportingTo) {
-    if (oldPosition.reportingTo) {
-      await updateManagerDirectReports(oldPosition.reportingTo, -1);
-    }
-    if (newPosition.reportingTo) {
-      await updateManagerDirectReports(newPosition.reportingTo, 1);
-    }
-  }
-  
-  // Regenerate search terms
-  const updatedEmployee = { ...employee, ...updates };
-  updates.searchTerms = generateSearchTerms(updatedEmployee);
-  
-  // Update Firestore
-  const employeeRef = doc(employeesRef, validatedInput.employeeId);
-  await updateDoc(employeeRef, updates);
-  
-  // Add audit entry
-  await addAuditEntry(validatedInput.employeeId, {
-    action: 'updated',
-    field: 'position',
-    oldValue: oldPosition,
-    newValue: newPosition,
-    changedBy: transferredBy,
-    changedAt: now,
-    reason: `${validatedInput.transferType}: ${validatedInput.reason}`,
-  });
-  
-  // Emit business event
-  await emitBusinessEvent({
-    eventType: `hr.employee.${validatedInput.transferType}`,
-    eventCategory: 'hr',
-    source: {
-      type: 'module',
-      id: 'hr-central',
-      name: 'HR Central',
-    },
-    trigger: {
-      type: 'user',
-      id: transferredBy,
-    },
-    payload: {
-      employeeId: validatedInput.employeeId,
-      employeeNumber: employee.employeeNumber,
-      employeeName: `${employee.firstName} ${employee.lastName}`,
-      transferType: validatedInput.transferType,
-      effectiveDate: validatedInput.effectiveDate,
-      oldTitle: oldPosition.title,
-      oldDepartment: oldPosition.departmentId,
-      oldSubsidiary,
-      oldReportingTo: oldPosition.reportingTo,
-      newTitle: newPosition.title,
-      newDepartment: newPosition.departmentId,
-      newSubsidiary: validatedInput.newSubsidiaryId || oldSubsidiary,
-      newReportingTo: newPosition.reportingTo,
-      salaryChange: validatedInput.salaryChange,
-      reason: validatedInput.reason,
-    },
-    metadata: {
-      subsidiaryId: (validatedInput.newSubsidiaryId || employee.subsidiaryId) as SubsidiaryId,
-      departmentId: newPosition.departmentId,
-      priority: validatedInput.transferType === 'promotion' ? 'medium' : 'low',
-      isInternal: false,
-    },
-  });
-  
-  return { ...employee, ...updates } as Employee;
+  return runLifecycleAction('recordFinalSettlement', employeeId, input);
 }
 
 // ============================================
@@ -1234,46 +1077,64 @@ export async function listEmployees(
   const sortField = getSortField(sort.field);
   constraints.push(orderBy(sortField, sort.direction));
   
-  // Pagination
+  // Pagination. The web SDK has no offset, so page N is served by fetching
+  // the first N pages (plus one document as the has-more probe) and slicing the
+  // last. Fine at HR scale; move to startAfter cursors if headcount grows large.
   const actualPageSize = Math.min(pageSize, HR_CENTRAL_CONFIG.maxPageSize);
-  constraints.push(limit(actualPageSize + 1));
-  
-  // Execute query
+  const actualPageNumber = Math.max(1, Math.floor(pageNumber));
+  const windowSize = actualPageSize * actualPageNumber;
+  constraints.push(limit(windowSize + 1));
+
   const q = query(employeesRef, ...constraints);
   const snapshot = await getDocs(q);
-  
-  // Process results
-  const employees: EmployeeSummary[] = [];
-  let hasMore = false;
-  
-  snapshot.docs.forEach((docSnapshot, index) => {
-    if (index < actualPageSize) {
-      const data = docSnapshot.data() as Employee;
-      
-      // Apply search filter in memory
-      if (filters.searchQuery) {
-        const searchTerms = filters.searchQuery.toLowerCase().split(/\s+/);
-        const matches = searchTerms.every(term =>
-          data.searchTerms.some(st => st.includes(term))
-        );
-        if (!matches) return;
-      }
-      
-      employees.push(employeeToSummary(data));
-    } else {
-      hasMore = true;
-    }
-  });
-  
+
+  // Search across the whole fetched window, THEN slice the page: filtering
+  // after slicing under-fills pages and loses matches.
+  let matched: Employee[] = snapshot.docs.map(d => d.data() as Employee);
+  if (filters.searchQuery) {
+    const searchTerms = filters.searchQuery.toLowerCase().split(/\s+/);
+    matched = matched.filter(data =>
+      searchTerms.every(term => (data.searchTerms ?? []).some(st => st.includes(term)))
+    );
+  }
+
+  const pageStart = actualPageSize * (actualPageNumber - 1);
+  const employees = matched
+    .slice(pageStart, pageStart + actualPageSize)
+    .map(employeeToSummary);
+
+  // A full raw window means Firestore may hold more beyond it.
+  const hasMore =
+    snapshot.docs.length > windowSize || matched.length > pageStart + actualPageSize;
+
   return {
     employees,
-    totalCount: employees.length,
+    totalCount: matched.length,
     pageSize: actualPageSize,
-    pageNumber,
+    pageNumber: actualPageNumber,
     hasMore,
     filters,
     sort,
   };
+}
+
+/**
+ * Every non-deleted employee as summaries, with no page cap, for surfaces that
+ * must see the whole roster (manager pickers, payroll previews): a paged list
+ * silently truncates once headcount passes the page size.
+ */
+export async function listAllEmployeeSummaries(
+  statuses?: readonly EmploymentStatus[]
+): Promise<EmployeeSummary[]> {
+  const constraints: QueryConstraint[] = [
+    where('isDeleted', '==', false),
+  ];
+  if (statuses?.length) {
+    constraints.push(where('employmentStatus', 'in', [...statuses].slice(0, 10)));
+  }
+  constraints.push(orderBy('lastName', 'asc'));
+  const snapshot = await getDocs(query(employeesRef, ...constraints));
+  return snapshot.docs.map(d => employeeToSummary(d.data() as Employee));
 }
 
 /**
@@ -1464,8 +1325,12 @@ export async function getEmployeeStats(
     stats.byType[emp.employmentType] = (stats.byType[emp.employmentType] || 0) + 1;
     
     // By department
-    stats.byDepartment[emp.position.departmentId] = 
-      (stats.byDepartment[emp.position.departmentId] || 0) + 1;
+    // Partial records may lack position, date of birth or employment dates:
+    // count what is known, skip the rest.
+    const departmentId = emp.position?.departmentId;
+    if (departmentId) {
+      stats.byDepartment[departmentId] = (stats.byDepartment[departmentId] || 0) + 1;
+    }
     
     // By subsidiary
     stats.bySubsidiary[emp.subsidiaryId] = (stats.bySubsidiary[emp.subsidiaryId] || 0) + 1;
@@ -1474,41 +1339,44 @@ export async function getEmployeeStats(
     stats.genderDistribution[emp.gender] = (stats.genderDistribution[emp.gender] || 0) + 1;
     
     // Age distribution
-    const birthDate = toDate(emp.dateOfBirth);
-    const age = now.getFullYear() - birthDate.getFullYear();
-    if (age < 25) stats.ageDistribution.under25++;
-    else if (age < 35) stats.ageDistribution.age25to34++;
-    else if (age < 45) stats.ageDistribution.age35to44++;
-    else if (age < 55) stats.ageDistribution.age45to54++;
-    else stats.ageDistribution.age55plus++;
+    if (emp.dateOfBirth) {
+      const birthDate = toDate(emp.dateOfBirth);
+      const age = now.getFullYear() - birthDate.getFullYear();
+      if (age < 25) stats.ageDistribution.under25++;
+      else if (age < 35) stats.ageDistribution.age25to34++;
+      else if (age < 45) stats.ageDistribution.age35to44++;
+      else if (age < 55) stats.ageDistribution.age45to54++;
+      else stats.ageDistribution.age55plus++;
+    }
     
     // Tenure calculation (for active employees)
-    if (['active', 'probation', 'on_leave'].includes(emp.employmentStatus)) {
-      const joinDate = toDate(emp.employmentDates.joiningDate);
-      const tenureYears = (now.getTime() - joinDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
+    const joiningDate = emp.employmentDates?.joiningDate
+      ? toDate(emp.employmentDates.joiningDate)
+      : null;
+    if (joiningDate && ['active', 'probation', 'on_leave'].includes(emp.employmentStatus)) {
+      const tenureYears = (now.getTime() - joiningDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000);
       totalTenure += tenureYears;
     }
     
     // New hires (last 30 days)
-    const joiningDate = toDate(emp.employmentDates.joiningDate);
-    if (joiningDate >= thirtyDaysAgo) {
+    if (joiningDate && joiningDate >= thirtyDaysAgo) {
       stats.newHiresCount++;
     }
     
     // Exits (last 30 days)
     if (['terminated', 'resigned', 'retired'].includes(emp.employmentStatus)) {
-      const exitDate = emp.employmentDates.exitDate ? toDate(emp.employmentDates.exitDate) : null;
+      const exitDate = emp.employmentDates?.exitDate ? toDate(emp.employmentDates.exitDate) : null;
       if (exitDate && exitDate >= thirtyDaysAgo) {
         stats.exitCount++;
       }
     }
     
     // Turnover calculation
-    if (joiningDate < oneYearAgo) {
+    if (joiningDate && joiningDate < oneYearAgo) {
       activeAtYearStart++;
     }
     if (['terminated', 'resigned', 'retired'].includes(emp.employmentStatus)) {
-      const exitDate = emp.employmentDates.exitDate?.toDate();
+      const exitDate = emp.employmentDates?.exitDate ? toDate(emp.employmentDates.exitDate) : null;
       if (exitDate && exitDate >= oneYearAgo) {
         exitedThisYear++;
       }
@@ -1539,30 +1407,33 @@ export async function getEmployeeStats(
  * Convert Employee to EmployeeSummary
  */
 export function employeeToSummary(employee: Employee): EmployeeSummary {
-  const now = new Date();
-  const joiningDate = toDate(employee.employmentDates.joiningDate);
-  const yearsOfService = Math.floor(
-    (now.getTime() - joiningDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000)
-  );
-  
+  // Tolerant of partial records: a missing joining date reads as unknown,
+  // never as today, and a missing position or phone list never throws.
+  const joined = employee.employmentDates?.joiningDate;
+  const joiningDate = joined ? toDate(joined) : null;
+  const yearsOfService = joiningDate && !Number.isNaN(joiningDate.getTime())
+    ? Math.max(0, Math.floor((Date.now() - joiningDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000)))
+    : 0;
+
   return {
     id: employee.id,
     employeeNumber: employee.employeeNumber,
     subsidiaryId: employee.subsidiaryId,
     subsidiaryAllocations: employee.subsidiaryAllocations,
-    fullName: `${employee.firstName} ${employee.lastName}`,
+    fullName: `${employee.firstName ?? ''} ${employee.lastName ?? ''}`.trim(),
     photoUrl: employee.photoUrl,
     email: employee.email,
-    phone: employee.phoneNumbers.find(p => p.isPrimary)?.number,
-    title: employee.position.title,
-    departmentId: employee.position.departmentId,
-    departmentName: formatDepartmentLabel(String(employee.position.departmentId || '')),
-    reportingTo: employee.position.reportingTo,
+    phone: (employee.phoneNumbers ?? []).find(p => p.isPrimary)?.number,
+    title: employee.position?.title ?? '',
+    departmentId: employee.position?.departmentId,
+    departmentName: departmentLabel(employee.position?.departmentId, ''),
+    reportingTo: employee.position?.reportingTo,
     employmentStatus: employee.employmentStatus,
     employmentType: employee.employmentType,
-    joiningDate: employee.employmentDates.joiningDate,
+    ...(joined ? { joiningDate: joined } : {}),
     yearsOfService,
-    directReports: employee.position.directReports || 0,
+    workSchedule: employee.workSchedule,
+    directReports: employee.position?.directReports || 0,
     activeTaskCount: 0,
     hasSystemAccess: employee.systemAccess?.isActive || false,
     lastLogin: employee.systemAccess?.lastLogin,
@@ -1688,11 +1559,14 @@ export const employeeService = {
   changeEmployeeStatus,
   confirmEmployee,
   
-  // Transfer
+  // Transfer, reinstatement, settlement
   transferEmployee,
+  reinstateEmployee,
+  recordFinalSettlement,
   
   // Queries
   listEmployees,
+  listAllEmployeeSummaries,
   searchEmployees,
   getEmployeesByDepartment,
   getDirectReports,

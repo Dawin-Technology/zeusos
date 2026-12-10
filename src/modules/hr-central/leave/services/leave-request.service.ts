@@ -10,8 +10,6 @@ import {
   doc,
   getDoc,
   getDocs,
-  setDoc,
-  updateDoc,
   query,
   where,
   orderBy,
@@ -57,6 +55,9 @@ import {
   confirmLeaveTaken,
   adjustBalance,
 } from './leave-balance.service';
+import { setDoc, updateDoc } from '@/shared/services/firebase/firestore-writes';
+import { withTimeout } from '@/shared/utils/withTimeout';
+import { toDateOrNull } from '../../payroll/utils/firestoreDate';
 
 // ============================================================================
 // Collection References
@@ -81,10 +82,13 @@ export async function createLeaveRequest(
     throw new Error('Employee not found');
   }
   
-  // Check eligibility
+  // Check eligibility. The joining date lives at
+  // `employmentDates.joiningDate` and may be a Timestamp, a plain
+  // `{ seconds, nanoseconds }` map, a string or absent: `toDateOrNull`
+  // reads all four, and an unknown date counts as no service.
   const eligibility = checkLeaveEligibility(input.leaveType, {
     gender: employee.gender,
-    joiningDate: employee.joiningDate.toDate(),
+    joiningDate: toDateOrNull(employee.employmentDates?.joiningDate),
     employmentType: employee.employmentType,
   });
   
@@ -609,7 +613,7 @@ export async function withdrawLeaveRequest(
 
 export async function getLeaveRequest(requestId: string): Promise<LeaveRequest | null> {
   const docRef = doc(requestsRef, requestId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   
   if (!docSnap.exists()) {
     return null;
@@ -628,7 +632,7 @@ export async function getEmployeeLeaves(
     orderBy('createdAt', 'desc')
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   let requests = snapshot.docs.map(d => d.data() as LeaveRequest);
   
   if (filter?.status) {
@@ -647,7 +651,7 @@ export async function getPendingApprovals(approverId: string): Promise<LeaveRequ
     ])
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   const allPending = snapshot.docs.map(d => d.data() as LeaveRequest);
   
   const pendingForUser: LeaveRequest[] = [];
@@ -680,10 +684,10 @@ export async function getPendingApprovals(approverId: string): Promise<LeaveRequ
 }
 
 export async function getLeaveRequests(filter: LeaveRequestFilter): Promise<LeaveRequest[]> {
-  let q = query(
-    requestsRef,
-    where('subsidiaryId', '==', filter.subsidiaryId)
-  );
+  // No company on the filter = every company (HR is a group service).
+  let q = filter.subsidiaryId
+    ? query(requestsRef, where('subsidiaryId', '==', filter.subsidiaryId))
+    : query(requestsRef);
   
   if (filter.departmentId) {
     q = query(q, where('departmentId', '==', filter.departmentId));
@@ -702,7 +706,7 @@ export async function getLeaveRequests(filter: LeaveRequestFilter): Promise<Leav
     q = query(q, where('leaveType', '==', filter.leaveType));
   }
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => d.data() as LeaveRequest);
 }
 
@@ -712,7 +716,7 @@ export async function getLeaveRequests(filter: LeaveRequestFilter): Promise<Leav
 
 async function getEmployee(employeeId: string): Promise<any> {
   const docRef = doc(db, 'employees', employeeId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   return docSnap.exists() ? { id: docSnap.id, ...docSnap.data() } : null;
 }
 
@@ -723,7 +727,7 @@ async function getPublicHolidays(subsidiaryId: string, year: number): Promise<Pu
     where('year', '==', year)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => d.data() as PublicHoliday);
 }
 
@@ -737,7 +741,7 @@ async function getNextSequence(employeeNumber: string): Promise<number> {
     where('requestNumber', '<=', prefix + '\uf8ff')
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.size + 1;
 }
 
@@ -825,7 +829,7 @@ async function checkApprovalDelegation(
     where('endDate', '>=', now)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   
   for (const docSnap of snapshot.docs) {
     const delegation = docSnap.data();

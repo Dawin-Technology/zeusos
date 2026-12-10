@@ -113,6 +113,13 @@ const DOMAIN_EVENT_TYPES = new Set([
   // the immutable agentAuditEntries log.
   'AgentFindingRaised',
   'AgentActionRefused',
+  // HR port (docs/HR_PORT.md). An employee's standing changed through the
+  // `employeeLifecycleAction` callable. aggregateType 'Employee', aggregateId
+  // the employee id. Payloads carry ids, statuses and dates only: never pay.
+  'EmployeeStatusChanged',
+  'EmployeeReinstated',
+  'EmployeeTransferred',
+  'EmployeeFinalSettlementRecorded',
 ]);
 
 /**
@@ -120,7 +127,7 @@ const DOMAIN_EVENT_TYPES = new Set([
  *
  * @param {{ tx: FirebaseFirestore.Transaction, db: FirebaseFirestore.Firestore,
  *           eventType: string,
- *           aggregateType: 'MSA'|'SOW'|'Quote'|'MasterJob'|'IWO'|'ClientInvoice'|'InterCompanyInvoice'|'CostAllocation'|'TalentInvoice'|'MediaSupplierInvoice'|'PurchaseOrder'|'JournalEntry',
+ *           aggregateType: 'MSA'|'SOW'|'Quote'|'MasterJob'|'IWO'|'ClientInvoice'|'InterCompanyInvoice'|'CostAllocation'|'TalentInvoice'|'MediaSupplierInvoice'|'PurchaseOrder'|'JournalEntry'|'Employee',
  *           aggregateId: string,
  *           payload: object,
  *           emittedByUserId?: string,
