@@ -27,6 +27,7 @@ const LEAVE_HR_ONLY = [
   'leave_delegation',
   'team_calendar',
 ] as const;
+const CALLABLE_ONLY = ['payeePaymentMethods', 'payrollRemittances'] as const;
 const LEAVE_OPEN_READ = ['leave_policies', 'public_holidays'] as const;
 const PAYROLL = [
   'attendance',
@@ -55,7 +56,7 @@ beforeAll(async () => {
       employmentPeriods: [{ startDate: '2025-01-06' }],
     });
     await setDoc(doc(db, 'employees', 'emp-hr-1', 'audit', 'a1'), { action: 'created' });
-    for (const name of [...LEAVE_HR_ONLY, ...LEAVE_OPEN_READ, ...PAYROLL]) {
+    for (const name of [...LEAVE_HR_ONLY, ...LEAVE_OPEN_READ, ...PAYROLL, ...CALLABLE_ONLY]) {
       await setDoc(doc(db, name, 'seed'), { employeeId: 'emp-hr-1', status: 'pending_approval' });
     }
   });
@@ -162,6 +163,25 @@ describe('payroll', () => {
     const db = as(PARENT_ADMIN_UID);
     for (const name of ['payrollBatches', 'monthlyPayrollRuns', 'payroll', 'salaryRevisions']) {
       await assertFails(deleteDoc(doc(db, name, 'seed')));
+    }
+  });
+});
+
+describe('payment methods and remittances', () => {
+  test('parent-org staff read them; nobody writes them from a client', async () => {
+    const db = as(PARENT_ADMIN_UID);
+    for (const name of CALLABLE_ONLY) {
+      await assertSucceeds(getDoc(doc(db, name, 'seed')));
+      await assertFails(setDoc(doc(db, name, 'new'), { employeeId: 'emp-hr-1', status: 'verified' }));
+      await assertFails(updateDoc(doc(db, name, 'seed'), { status: 'verified', isDefault: true }));
+      await assertFails(deleteDoc(doc(db, name, 'seed')));
+    }
+  });
+
+  test('a brand member reads neither', async () => {
+    const db = as(SUBSIDIARY_USER_UID);
+    for (const name of CALLABLE_ONLY) {
+      await assertFails(getDoc(doc(db, name, 'seed')));
     }
   });
 });

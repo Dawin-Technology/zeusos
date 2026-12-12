@@ -32,6 +32,8 @@ import {
   PaymentBatch
 } from '../types/payroll-batch.types';
 import { EmployeePayroll } from '../types/payroll.types';
+import { queueBatchDisbursements, reconcileBatchDisbursements } from '../services/payroll-finance.service';
+import { describeCallableError } from '@/shared/utils/callableError';
 
 // ============================================================================
 // usePayrollBatch - Single Batch Management
@@ -56,6 +58,10 @@ interface UsePayrollBatchReturn {
   reject: (comments: string) => Promise<void>;
   returnBatch: (comments: string) => Promise<void>;
   processPayments: () => Promise<void>;
+  /** Send an approved batch to finance, one payable per payslip. */
+  queueDisbursements: () => Promise<void>;
+  /** Bring the batch in line with what finance has paid. */
+  reconcileDisbursements: () => Promise<void>;
   completePayment: (paymentBatchId: string, result: {
     status: 'completed' | 'failed' | 'partial';
     processedCount: number;
@@ -327,6 +333,34 @@ export function usePayrollBatch(
     }
   }, [batch, userId, userName]);
 
+  const queueDisbursementsFn = useCallback(async () => {
+    if (!batch || !userId) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      await queueBatchDisbursements(batch.id);
+      const refreshed = await getBatch(batch.id);
+      if (refreshed) setBatch(refreshed);
+    } catch (err) {
+      setError(describeCallableError(err, 'send the batch to finance'));
+    } finally {
+      setIsLoading(false);
+    }
+  }, [batch, userId]);
+
+  const reconcileDisbursementsFn = useCallback(async () => {
+    if (!batch || !userId) return;
+    setIsLoading(true);
+    setError(null);
+    try {
+      setBatch(await reconcileBatchDisbursements(batch.id, userId, userName));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not check the payment status');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [batch, userId, userName]);
+
   // Complete payment batch
   const completePaymentFn = useCallback(async (
     paymentBatchId: string,
@@ -415,6 +449,8 @@ export function usePayrollBatch(
     reject: rejectFn,
     returnBatch: returnBatchFn,
     processPayments: processPaymentsFn,
+    queueDisbursements: queueDisbursementsFn,
+    reconcileDisbursements: reconcileDisbursementsFn,
     completePayment: completePaymentFn,
     cancel: cancelFn,
     reverse: reverseFn,

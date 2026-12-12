@@ -11,6 +11,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, AlertCircle, CalendarRange, Loader2 } from 'lucide-react';
 import { Badge } from '@/core/components/ui/badge';
 import { Button } from '@/core/components/ui/button';
+import { pushToast } from '@/shared/components/feedback';
 import { PayrollBatchDetail } from '@/modules/hr-central/payroll/components/PayrollBatchDetail';
 import { BatchEmployeesPanel } from '@/modules/hr-central/payroll/components/BatchEmployeesPanel';
 import { usePayrollBatch } from '@/modules/hr-central/payroll/hooks/usePayrollBatch';
@@ -45,9 +46,20 @@ export function PayrollBatchDetailPage() {
     reject,
     returnBatch,
     processPayments,
+    queueDisbursements,
+    reconcileDisbursements,
     reverse,
   } = usePayrollBatch(batchId, userId, userName, userRole);
   const { nameMap: subsidiaryNames } = useSubsidiaries();
+
+  const handleExportPdf = () => {
+    if (!batch || payrolls.length === 0) return;
+    const name = subsidiaryNames[batch.subsidiaryId] || batch.subsidiaryName;
+    // The PDF renderer is heavy: load it only when someone exports.
+    import('@/modules/hr-central/payroll/services/payroll-batch-pdf')
+      .then((m) => m.downloadPayrollBatchPdf(batch, payrolls, name))
+      .catch((e) => pushToast(e instanceof Error ? e.message : 'Could not export the PDF', { tone: 'error' }));
+  };
 
   const handleDownloadPayslips = () => {
     if (!batch || payrolls.length === 0) return;
@@ -134,6 +146,9 @@ export function PayrollBatchDetailPage() {
         onReject={reject}
         onReturn={returnBatch}
         onProcessPayment={processPayments}
+        onQueueDisbursements={queueDisbursements}
+        onReconcileDisbursements={reconcileDisbursements}
+        onExportPdf={handleExportPdf}
         onDownloadPayslips={handleDownloadPayslips}
         onDownloadReport={() => { /* wired in next iteration */ }}
         onReverse={reverse}

@@ -7,6 +7,7 @@
  */
 
 import React, { useState } from 'react';
+import { RecordRemittanceDialog } from './RecordRemittanceDialog';
 import {
   Play,
   Send,
@@ -413,7 +414,7 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
               <button
                 onClick={onQueueDisbursements}
                 className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
-                title="Send each employee's net pay to the finance disbursement queue, where it is authorized and paid via the payout provider."
+                title="Send each person's net pay to finance as a payable. Sending again creates nothing twice."
               >
                 <Send className="h-4 w-4" />
                 Send {batch.employeeCount} to Finance
@@ -424,10 +425,10 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
               <button
                 onClick={onReconcileDisbursements}
                 className="flex items-center gap-2 px-4 py-2 border border-blue-300 bg-blue-50 text-blue-700 rounded-md hover:bg-blue-100 transition-colors"
-                title="Re-check whether the fanned-out payments have settled, and finalise the batch when they all have."
+                title="Check what finance has paid, and mark the batch paid once every payment is."
               >
                 <RefreshCw className="h-4 w-4" />
-                Refresh disbursement status
+                Refresh payment status
               </button>
             )}
 
@@ -502,14 +503,13 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
             <Send className="h-5 w-5 text-blue-500 flex-shrink-0 mt-0.5" />
             <div className="flex-1 min-w-0">
               <p className="font-medium text-blue-800">
-                Sent to finance — {batch.expenditureQueueIds?.length ?? 0} payment(s) queued
+                Sent to finance: {batch.expenditureQueueIds?.length ?? 0} payment(s)
               </p>
               <p className="text-sm text-blue-700 mt-1">
-                Each employee&apos;s net pay is now an item in the finance disbursement queue, to be
-                authorized and paid via the payout provider. This batch finalises as paid once every
-                payment settles — use <span className="font-medium">Refresh disbursement status</span>{' '}
-                to re-check.
-                {batch.disbursementQueuedByName ? ` Queued by ${batch.disbursementQueuedByName}.` : ''}
+                Each person&apos;s net pay is a payable in the finance queue, for finance to approve and pay.
+                This batch becomes paid once every payment is; use{' '}
+                <span className="font-medium">Refresh payment status</span> to check.
+                {batch.disbursementQueuedBy ? <> Sent by <PersonName id={batch.disbursementQueuedBy} />.</> : null}
               </p>
             </div>
           </div>
@@ -609,6 +609,7 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
                     <span className="font-medium">{formatCurrency(batch.totalLST)}</span>
                   </div>
                 </div>
+                <RecordRemittanceDialog batch={batch} />
               </div>
 
               {/* Payment Status */}

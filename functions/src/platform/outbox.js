@@ -120,6 +120,17 @@ const DOMAIN_EVENT_TYPES = new Set([
   'EmployeeReinstated',
   'EmployeeTransferred',
   'EmployeeFinalSettlementRecorded',
+  // HR port PR 3: payroll to finance (`payroll-finance.js`). A staff payment
+  // method was added, verified, retired or made the default (aggregate
+  // 'Employee'); an approved batch was sent to the finance queue (aggregate
+  // 'PayrollBatch'); a consultant's monthly fee was raised (aggregate
+  // 'Employee'); a statutory remittance was recorded (aggregate
+  // 'PayrollRemittance'). Payloads carry ids, periods and counts only:
+  // never an amount, an account number or a wallet number.
+  'PayeePaymentMethodChanged',
+  'PayrollDisbursementQueued',
+  'ConsultantFeeRaised',
+  'PayrollRemittanceRecorded',
 ]);
 
 /**
@@ -127,7 +138,7 @@ const DOMAIN_EVENT_TYPES = new Set([
  *
  * @param {{ tx: FirebaseFirestore.Transaction, db: FirebaseFirestore.Firestore,
  *           eventType: string,
- *           aggregateType: 'MSA'|'SOW'|'Quote'|'MasterJob'|'IWO'|'ClientInvoice'|'InterCompanyInvoice'|'CostAllocation'|'TalentInvoice'|'MediaSupplierInvoice'|'PurchaseOrder'|'JournalEntry'|'Employee',
+ *           aggregateType: 'MSA'|'SOW'|'Quote'|'MasterJob'|'IWO'|'ClientInvoice'|'InterCompanyInvoice'|'CostAllocation'|'TalentInvoice'|'MediaSupplierInvoice'|'PurchaseOrder'|'JournalEntry'|'Employee'|'PayrollBatch'|'PayrollRemittance',
  *           aggregateId: string,
  *           payload: object,
  *           emittedByUserId?: string,

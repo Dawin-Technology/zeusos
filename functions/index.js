@@ -4849,6 +4849,8 @@ Object.assign(exports, website, jobPositions);
 // HR port (docs/HR_PORT.md): the one writer of an employee's status, service
 // history, promotion/transfer and final-settlement instruction.
 exports.employeeLifecycleAction = require('./src/hr-central/employee-lifecycle').employeeLifecycleAction;
+exports.payeePaymentMethodAction = require('./src/hr-central/payroll-finance').payeePaymentMethodAction;
+exports.payrollFinanceAction = require('./src/hr-central/payroll-finance').payrollFinanceAction;
 
 // ─── AI platform layer (DawinOS stream D port — docs/AI_PLATFORM_LAYER.md) ───
 // Every model call is recorded to `ai_usage_events` at the client boundaries
