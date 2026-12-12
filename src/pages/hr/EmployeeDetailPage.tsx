@@ -65,6 +65,8 @@ import type { EmploymentStatus } from '@/modules/hr-central/types/employee.types
 import { isTerminalEmploymentStatus } from '@/modules/hr-central/config/employee.constants';
 import { departmentLabel } from '@/shared/constants/departments';
 import { useAuth } from '@/integration/store';
+import { PayMovementPanel } from '@/modules/hr-central/payroll/components/PayMovementPanel';
+import { SalaryRevisionPanel } from '@/modules/hr-central/payroll/components/SalaryRevisionPanel';
 import { useCurrentDawinUser, createUser, getUserByUid } from '@/core/settings';
 import {
   EMPLOYMENT_STATUS_LABELS,
@@ -682,6 +684,17 @@ export function EmployeeDetailPage() {
 
         {/* Payroll Tab */}
         <TabsContent value="payroll" className="space-y-4">
+          {canManageStanding && (
+            <SalaryRevisionPanel
+              employeeId={employee.id}
+              employeeName={fullName}
+              currentBasicSalary={Number(employee.customFields?.basicSalary) || 0}
+              currentUserId={authUserId || 'system'}
+            />
+          )}
+
+          <PayMovementPanel employeeId={employee.id} />
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Card>
               <CardHeader>

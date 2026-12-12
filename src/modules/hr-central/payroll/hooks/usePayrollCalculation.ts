@@ -25,8 +25,7 @@ import {
   calculatePAYE,
   calculateNSSF,
   calculateLST,
-  formatCurrency,
-  getRemainingMonthsInFiscalYear
+  formatCurrency
 } from '../utils/tax-calculator';
 import { PAYEBreakdown, NSSFBreakdown, LSTBreakdown } from '../types/payroll.types';
 
@@ -305,17 +304,11 @@ export function useTaxCalculations(
       employeeAge: options?.employeeAge
     });
     
-    const remainingMonths = options?.remainingMonths ?? 
-      getRemainingMonthsInFiscalYear(new Date());
-    
-    const lst = calculateLST(
-      monthlyGross,
-      options?.ytdGross || 0,
-      options?.ytdLSTPaid || 0,
-      remainingMonths
-    );
+    // Live preview uses the statutory schedule; the authoritative batch
+    // calculator applies any Finance-edited bands at calculation time.
+    const lst = calculateLST(monthlyGross);
 
-    const totalStatutoryDeductions = 
+    const totalStatutoryDeductions =
       paye.netPAYE + nssf.employeeContribution + lst.monthlyLST;
     
     const netPay = monthlyGross - totalStatutoryDeductions;
@@ -462,15 +455,9 @@ export function useSalaryBreakdown(
     const taxCalc = calculatePAYE(grossPay);
     const nssfCalc = calculateNSSF(basicSalary, { employeeAge: options?.employeeAge });
     
-    const remainingMonths = options?.remainingMonths ?? 
-      getRemainingMonthsInFiscalYear(new Date());
-    
-    const lstCalc = calculateLST(
-      grossPay,
-      options?.ytdGross || 0,
-      options?.ytdLSTPaid || 0,
-      remainingMonths
-    );
+    // Live preview uses the statutory schedule; the authoritative batch
+    // calculator applies any Finance-edited bands at calculation time.
+    const lstCalc = calculateLST(grossPay);
 
     const totalDeductions = taxCalc.netPAYE + nssfCalc.employeeContribution + lstCalc.monthlyLST;
     const netPay = grossPay - totalDeductions;

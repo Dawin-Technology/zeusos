@@ -13,8 +13,8 @@
  * cost-share view of gross/net (per Model A — see PAYROLL-ALLOCATIONS.md).
  */
 
-import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Search, Users } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Search, Users, AlertTriangle } from 'lucide-react';
 import { Card, CardContent } from '@/core/components/ui/card';
 import { Input } from '@/core/components/ui/input';
 import type { EmployeePayroll } from '../types/payroll.types';
@@ -116,9 +116,34 @@ export function BatchEmployeesPanel({ payrolls, batchSubsidiaryId }: Props) {
     );
   }
 
+  // Final-settlement problems, hoisted to the top of the batch.
+  //
+  // These live on individual payslips, and an approver reading a table of
+  // 16 rows will not open each one. A leaver whose leave was never
+  // encashed, or whose advance could not be recovered, has to be visible
+  // BEFORE the batch is approved — afterwards the money has moved.
+  const settlementWarnings = payrolls.flatMap(p =>
+    (p.finalSettlement?.warnings ?? []).map(w => ({ name: p.employeeName, warning: w }))
+  );
+
   return (
     <Card>
       <CardContent className="p-0">
+        {settlementWarnings.length > 0 && (
+          <div className="px-4 py-3 border-b border-[var(--rag-amber)] bg-[var(--rag-amber-soft)]">
+            <p className="text-xs font-semibold text-[var(--rag-amber)] flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Final settlement needs attention ({settlementWarnings.length})
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {settlementWarnings.map(({ name, warning }) => (
+                <li key={`${name}-${warning}`} className="text-xs text-[var(--rag-amber)]">
+                  <span className="font-medium">{name}:</span> {warning}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-foreground">Employees in this batch</h2>
@@ -162,9 +187,8 @@ export function BatchEmployeesPanel({ payrolls, batchSubsidiaryId }: Props) {
                 const isOpen = expandedId === p.id;
                 const showSplitChip = !!batchSubsidiaryId && r.factor < 1;
                 return (
-                  <>
+                  <Fragment key={p.id}>
                     <tr
-                      key={p.id}
                       className="border-b border-[var(--border-subtle)] hover:bg-[var(--bg-sunken)] cursor-pointer"
                       onClick={() => setExpandedId(isOpen ? null : p.id)}
                     >
@@ -258,7 +282,7 @@ export function BatchEmployeesPanel({ payrolls, batchSubsidiaryId }: Props) {
                         </td>
                       </tr>
                     )}
-                  </>
+                  </Fragment>
                 );
               })}
             </tbody>

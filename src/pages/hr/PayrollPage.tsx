@@ -12,7 +12,9 @@ import {
   createPayrollBatch,
   calculateBatch,
   getBatchForPeriod,
+  getBatchPayrolls,
 } from '@/modules/hr-central/payroll/services/payroll-batch.service';
+import type { EmployeePayroll } from '@/modules/hr-central/payroll/types/payroll.types';
 import {
   BATCH_STATUS_LABELS,
   BATCH_STATUS_COLORS,
@@ -35,6 +37,7 @@ import {
   Calendar,
   CreditCard,
   Receipt,
+  Percent,
 } from 'lucide-react';
 import { format } from 'date-fns';
 
@@ -75,11 +78,13 @@ import { Progress } from '@/core/components/ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/core/components/ui/tabs';
 import { RagBadge, KPICard, KPIGrid } from '@/shared/components/data-display';
 
-import { useEmployee, useEmployeeList } from '@/modules/hr-central/hooks/useEmployee';
+import { useEmployee, useAllEmployees } from '@/modules/hr-central/hooks/useEmployee';
+import { PAYABLE_EMPLOYMENT_STATUSES, isOnPayroll } from '@/modules/hr-central/payroll/constants/payable-statuses';
 import AttendanceTab from '@/modules/hr-central/payroll/components/AttendanceTab';
 import AdvancesTab from '@/modules/hr-central/payroll/components/AdvancesTab';
 import OvertimeTab from '@/modules/hr-central/payroll/components/OvertimeTab';
 import DeductionsTab from '@/modules/hr-central/payroll/components/DeductionsTab';
+import TaxSchedulesTab from '@/modules/hr-central/payroll/components/TaxSchedulesTab';
 import { useAdvances, useOvertime } from '@/modules/hr-central/payroll/hooks/usePayrollRecords';
 import { 
   calculatePAYE, 
@@ -93,6 +98,7 @@ import {
   DEFAULT_COMPANY_INFO
 } from '@/modules/hr-central/payroll/services/payroll-pdf-generator';
 import { useSubsidiaries } from '@/modules/hr-central/payroll/hooks/useSubsidiaries';
+import { departmentLabel } from '@/shared/constants/departments';
 
 const HR_COLOR = '#2196F3';
 
@@ -122,6 +128,13 @@ function formatCurrency(amount: number): string {
   return `UGX ${amount.toLocaleString()}`;
 }
 
+/** One allowance category as the payslip actually paid it. */
+function allowanceFromSnapshot(payroll: EmployeePayroll, category: string): number {
+  return (payroll.earnings ?? [])
+    .filter(e => e.type === 'allowance' && e.category === category)
+    .reduce((sum, e) => sum + e.amount, 0);
+}
+
 export function PayrollPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -134,8 +147,14 @@ export function PayrollPage() {
   // Get selected employee details if filtering by employee
   const { employee: _selectedEmployee } = useEmployee(employeeIdFilter);
 
-  // Fetch all employees
-  const { employees, loading: employeesLoading } = useEmployeeList();
+  // Fetch the FULL payable roster — not a paged list. useEmployeeList's
+  // default page (25) silently truncated this view once headcount grew,
+  // and let terminated employees consume page slots. Status filtering
+  // happens server-side with the same allowlist the batch engine pays.
+  const { employees: roster, loading: employeesLoading } = useAllEmployees(PAYABLE_EMPLOYMENT_STATUSES);
+  // Consultants are on the register but off payroll: their fees are a
+  // payable with withholding (finance hand-off), never a payslip.
+  const employees = useMemo(() => roster.filter(isOnPayroll), [roster]);
 
   // Selected period — defaults to the current month, but users can step
   // back to view past months and (if no batch exists yet) generate one.
@@ -156,7 +175,7 @@ export function PayrollPage() {
 
   // ?tab=attendance|advances|overtime|payroll deep-link from other pages.
   const tabFromQuery = searchParams.get('tab');
-  const validTabs = ['payroll', 'attendance', 'overtime', 'advances', 'deductions'];
+  const validTabs = ['payroll', 'attendance', 'overtime', 'advances', 'deductions', 'tax-schedules'];
   const [activeTab, setActiveTab] = useState(
     tabFromQuery && validTabs.includes(tabFromQuery) ? tabFromQuery : 'payroll'
   );
@@ -165,16 +184,32 @@ export function PayrollPage() {
   // period, so we can show a status banner instead of "Run Payroll" if
   // one is already in flight or paid.
   const [existingBatch, setExistingBatch] = useState<PayrollBatch | null>(null);
+  // Payslips as they were CALCULATED for the selected period. Once a
+  // batch exists, this — not the live roster — is what the period shows.
+  const [batchPayrolls, setBatchPayrolls] = useState<EmployeePayroll[] | null>(null);
   useEffect(() => {
     let cancelled = false;
     if (!currentSubsidiary?.id) {
       setExistingBatch(null);
+      setBatchPayrolls(null);
       return;
     }
     const [yStr, mStr] = currentPeriod.split('-');
+    setBatchPayrolls(null);
     getBatchForPeriod(currentSubsidiary.id, Number(yStr), Number(mStr))
-      .then(b => { if (!cancelled) setExistingBatch(b); })
-      .catch(() => { if (!cancelled) setExistingBatch(null); });
+      .then(async (b) => {
+        if (cancelled) return;
+        setExistingBatch(b);
+        if (!b) return;
+        const payrolls = await getBatchPayrolls(b.id);
+        if (!cancelled) setBatchPayrolls(payrolls);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setExistingBatch(null);
+          setBatchPayrolls(null);
+        }
+      });
     return () => { cancelled = true; };
   }, [currentSubsidiary?.id, currentPeriod]);
 
@@ -208,12 +243,51 @@ export function PayrollPage() {
     return map;
   }, [overtimeEntries]);
 
-  // Calculate payroll for each employee
+  // Payslips as calculated for this period, if a batch has run.
+  //
+  // This is the difference between "what would we pay these people now"
+  // and "what did this month actually pay". The preview below is built
+  // from today's payable roster and today's salaries; used for a past
+  // month it silently answered the wrong question — it dropped anyone
+  // since terminated from months they were paid in, and restated
+  // everyone else at today's rate.
+  const batchPayrollItems = useMemo(() => {
+    if (!batchPayrolls) return null;
+    const sumEarnings = (p: EmployeePayroll, types: string[]) =>
+      (p.earnings ?? [])
+        .filter(e => types.includes(e.type))
+        .reduce((sum, e) => sum + e.amount, 0);
+
+    return batchPayrolls.map(p => ({
+      employeeId: p.employeeId,
+      employeeName: p.employeeName,
+      basicSalary: p.basicSalary,
+      // Everything that isn't basic or overtime — allowances, bonuses and
+      // arrears — reads as "allowances" in this summary table so the row
+      // still adds up to the gross the payslip actually paid.
+      // 'leave_encashment' MUST be in this bucket: it is real money in
+      // gross, and omitting it would leave a leaver's row not adding up.
+      allowances: sumEarnings(p, ['allowance', 'bonus', 'commission', 'arrears', 'leave_encashment', 'other']),
+      overtime: sumEarnings(p, ['overtime']),
+      grossPay: p.grossPay,
+      paye: p.payeBreakdown?.netPAYE ?? 0,
+      nssf: p.nssfBreakdown?.employeeContribution ?? 0,
+      lst: p.lstBreakdown?.monthlyLST ?? 0,
+      advanceDeduction: (p.deductions ?? [])
+        .filter(d => d.type === 'advance' || d.type === 'loan')
+        .reduce((sum, d) => sum + d.amount, 0),
+      netPay: p.netPay,
+    }));
+  }, [batchPayrolls]);
+
+  // Live preview for a period with no batch yet.
   const calculatedPayrollItems = useMemo(() => {
     if (!employees || employees.length === 0) return [];
-    
+
     return employees
-      .filter(emp => emp.employmentStatus === 'active' || emp.employmentStatus === 'probation')
+      // Defensive re-check of the server-side filter; on_leave staff are
+      // payable (paid leave), matching the batch engine's allowlist.
+      .filter(emp => (PAYABLE_EMPLOYMENT_STATUSES as readonly string[]).includes(emp.employmentStatus))
       .map(emp => {
         // Get salary from customFields or use defaults
         const customFields = emp.customFields || {};
@@ -259,11 +333,16 @@ export function PayrollPage() {
       .filter(item => item.grossPay > 0); // Only include employees with salary data
   }, [employees, overtimeByEmployee, advancesByEmployee]);
 
+  // The batch is authoritative for its period; the preview only fills in
+  // for a month that has not been run.
+  const periodPayrollItems = batchPayrollItems ?? calculatedPayrollItems;
+  const isHistoricView = batchPayrollItems !== null;
+
   // Filter payroll items by employee if specified
   const filteredPayrollItems = useMemo(() => {
-    if (!employeeIdFilter) return calculatedPayrollItems;
-    return calculatedPayrollItems.filter(item => item.employeeId === employeeIdFilter);
-  }, [employeeIdFilter, calculatedPayrollItems]);
+    if (!employeeIdFilter) return periodPayrollItems;
+    return periodPayrollItems.filter(item => item.employeeId === employeeIdFilter);
+  }, [employeeIdFilter, periodPayrollItems]);
 
   // Current month totals from real data
   const currentMonthTotals = useMemo(() => {
@@ -331,27 +410,48 @@ export function PayrollPage() {
   const buildPayslipData = (item: typeof calculatedPayrollItems[0]): PayslipData => {
     const emp = employees?.find(e => e.id === item.employeeId);
     const customFields = emp?.customFields || {};
-    
+    // A leaver is not on the live payable roster, so their identity has
+    // to come from the payslip's own snapshot — otherwise their payslip
+    // prints with no employee number, department or position.
+    const snapshot = batchPayrolls?.find(p => p.employeeId === item.employeeId);
+
     return {
       employee: {
         id: item.employeeId,
         name: item.employeeName,
-        employeeNumber: emp?.employeeNumber,
-        department: emp?.departmentName || emp?.departmentId,
-        position: emp?.title,
+        employeeNumber: emp?.employeeNumber ?? snapshot?.employeeNumber,
+        department: emp?.departmentName || departmentLabel(emp?.departmentId, '') || snapshot?.departmentName,
+        position: emp?.title ?? snapshot?.position,
         bankName: customFields.bankName,
         bankAccountNumber: customFields.bankAccountNumber,
         tinNumber: customFields.tinNumber,
         nssfNumber: customFields.nssfNumber,
       },
-      period: format(new Date(), 'yyyy-MM'),
-      earnings: {
-        basicSalary: item.basicSalary,
-        housingAllowance: customFields.housingAllowance || 0,
-        transportAllowance: customFields.transportAllowance || 0,
-        lunchAllowance: customFields.lunchAllowance || 0,
-        otherAllowances: customFields.otherAllowances || 0,
-      },
+      period: currentPeriod,
+      // A payslip for a past period must report the allowances that
+      // period PAID, not whatever the employee's record carries today —
+      // the whole reason this view stopped deriving from the live
+      // roster. Fall back to the live figures only for the preview,
+      // where no payslip exists yet.
+      earnings: snapshot
+        ? {
+            basicSalary: item.basicSalary,
+            housingAllowance: allowanceFromSnapshot(snapshot, 'housing'),
+            transportAllowance: allowanceFromSnapshot(snapshot, 'transport'),
+            lunchAllowance: allowanceFromSnapshot(snapshot, 'lunch'),
+            otherAllowances:
+              item.allowances -
+              allowanceFromSnapshot(snapshot, 'housing') -
+              allowanceFromSnapshot(snapshot, 'transport') -
+              allowanceFromSnapshot(snapshot, 'lunch'),
+          }
+        : {
+            basicSalary: item.basicSalary,
+            housingAllowance: customFields.housingAllowance || 0,
+            transportAllowance: customFields.transportAllowance || 0,
+            lunchAllowance: customFields.lunchAllowance || 0,
+            otherAllowances: customFields.otherAllowances || 0,
+          },
       deductions: {
         paye: item.paye,
         nssf: item.nssf,
@@ -394,7 +494,7 @@ export function PayrollPage() {
     setGeneratingPdf(true);
     try {
       const reportData: PayrollReportData = {
-        period: format(new Date(), 'yyyy-MM'),
+        period: currentPeriod,
         generatedAt: new Date(),
         employees: filteredPayrollItems.map(buildPayslipData),
         totals: {
@@ -544,7 +644,7 @@ export function PayrollPage() {
 
       {/* Tabs Navigation */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-5 lg:w-[600px]">
+        <TabsList className="grid w-full grid-cols-6 lg:w-[720px]">
           <TabsTrigger value="payroll" className="flex items-center gap-2">
             <DollarSign className="h-4 w-4" />
             <span className="hidden sm:inline">Payroll</span>
@@ -564,6 +664,10 @@ export function PayrollPage() {
           <TabsTrigger value="deductions" className="flex items-center gap-2">
             <Receipt className="h-4 w-4" />
             <span className="hidden sm:inline">Deductions</span>
+          </TabsTrigger>
+          <TabsTrigger value="tax-schedules" className="flex items-center gap-2">
+            <Percent className="h-4 w-4" />
+            <span className="hidden sm:inline">Tax Schedules</span>
           </TabsTrigger>
         </TabsList>
 
@@ -641,7 +745,9 @@ export function PayrollPage() {
             <div>
               <CardTitle className="text-lg">Employee Payroll Breakdown</CardTitle>
               <CardDescription>
-                Detailed salary and deduction information for {format(new Date(), 'MMMM yyyy')}
+                {isHistoricView
+                  ? `Payslips as calculated for ${format(new Date(currentPeriod + '-01'), 'MMMM yyyy')}, including anyone who has since left`
+                  : `Preview for ${format(new Date(currentPeriod + '-01'), 'MMMM yyyy')} at current salaries — no payroll has been run yet`}
               </CardDescription>
             </div>
             <Badge variant="secondary" className="flex items-center gap-1">
@@ -802,6 +908,11 @@ export function PayrollPage() {
           <DeductionsTab
             employees={(employees || []).filter(e => e.employmentStatus === 'active' || e.employmentStatus === 'probation')}
           />
+        </TabsContent>
+
+        {/* Tax Schedules Tab Content */}
+        <TabsContent value="tax-schedules" className="mt-6">
+          <TaxSchedulesTab />
         </TabsContent>
       </Tabs>
 

@@ -333,6 +333,12 @@ export const PAYROLL_CONFIG = {
   // Year-to-date tracking
   fiscalYearStart: 7, // July (month index 7 in 1-based)
   taxYearStart: 7, // July (Uganda tax year: July 1 - June 30)
+
+  // LST is an annual band charged on annual income but spread evenly
+  // across the year on each payslip (annualLST / lstInstallmentsPerYear).
+  // 12 = even monthly spread (company policy). Change to 4 if the company
+  // moves to the statutory July–October collection window.
+  lstInstallmentsPerYear: 12,
   
   // Validation limits
   maxMonthlyGross: 500000000, // UGX 500 million

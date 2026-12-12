@@ -12,14 +12,11 @@ import {
   documentId,
   getDoc,
   getDocs,
-  setDoc,
-  updateDoc,
   query,
   where,
   orderBy,
   limit as firestoreLimit,
-  Timestamp,
-  writeBatch
+  Timestamp
 } from 'firebase/firestore';
 import { db } from '../../../../shared/services/firebase/firestore';
 
@@ -42,6 +39,9 @@ import { EmployeePayroll } from '../types/payroll.types';
 import { calculateEmployeePayroll, applyRecoveriesForPayroll, reverseRecoveriesForPayroll } from './payroll-calculator.service';
 import { roundCurrency } from '../utils/tax-calculator';
 import { Employee } from '../../types/employee.types';
+import { isPayableForPeriod, isTerminalWithoutRecordedExit } from '../constants/payable-statuses';
+import { setDoc, updateDoc, writeBatch } from '@/shared/services/firebase/firestore-writes';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 // ============================================================================
 // Collection Constants
@@ -72,7 +72,7 @@ async function getPayrollsByIds(payrollIds: string[]): Promise<EmployeePayroll[]
       collection(db, PAYROLL_COLLECTION),
       where(documentId(), 'in', chunk),
     );
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocs(q), 'Load');
     for (const d of snap.docs) {
       results.push({ id: d.id, ...d.data() } as EmployeePayroll);
     }
@@ -208,6 +208,105 @@ export async function createPayrollBatch(
 }
 
 /**
+ * Refuse to (re)calculate a batch whose period has been locked.
+ *
+ * Recalculation is not a replay — it re-reads salary, allowances and
+ * statutory rates as they stand today and overwrites each payslip in
+ * place. For a period that has been reconciled against what was actually
+ * paid, that silently rewrites history and moves any ledger entries derived
+ * from it. Locking is how a reconciled period says "these figures are
+ * final".
+ */
+export function assertPeriodUnlocked(
+  batch: Pick<
+    PayrollBatch,
+    'year' | 'month' | 'periodLocked' | 'periodLockedBy' | 'periodLockedByName' | 'periodLockReason'
+  >
+): void {
+  if (!batch.periodLocked) return;
+
+  const lockedBy = batch.periodLockedByName || batch.periodLockedBy || 'unknown';
+  const reason = batch.periodLockReason ? ` Reason: ${batch.periodLockReason}` : '';
+  throw new Error(
+    `Payroll period ${batch.year}-${String(batch.month).padStart(2, '0')} is locked ` +
+      `(by ${lockedBy}) and cannot be recalculated. Recalculating would restate its ` +
+      `payslips using today's salary figures. Unlock the period first if you ` +
+      `genuinely intend to restate it.${reason}`
+  );
+}
+
+/**
+ * Lock a batch's period against recalculation. Use once the batch's
+ * figures have been reconciled against what was actually paid.
+ */
+export async function lockBatchPeriod(
+  batchId: string,
+  performedBy: string,
+  performedByName: string = '',
+  reason?: string
+): Promise<PayrollBatch> {
+  const batch = await getBatch(batchId);
+  if (!batch) {
+    throw new Error('Batch not found');
+  }
+
+  await updateDoc(doc(db, BATCH_COLLECTION, batchId), {
+    periodLocked: true,
+    periodLockedAt: Timestamp.now(),
+    periodLockedBy: performedBy,
+    periodLockedByName: performedByName,
+    periodLockReason: reason ?? null,
+    updatedBy: performedBy,
+    updatedAt: Timestamp.now(),
+    version: batch.version + 1,
+  });
+
+  return getBatch(batchId) as Promise<PayrollBatch>;
+}
+
+/**
+ * Release a period lock. Deliberately requires a reason — unlocking is
+ * the prelude to restating figures someone has already signed off.
+ */
+export async function unlockBatchPeriod(
+  batchId: string,
+  performedBy: string,
+  performedByName: string = '',
+  reason: string
+): Promise<PayrollBatch> {
+  const batch = await getBatch(batchId);
+  if (!batch) {
+    throw new Error('Batch not found');
+  }
+  if (!reason || !reason.trim()) {
+    throw new Error('A reason is required to unlock a reconciled payroll period.');
+  }
+
+  await updateDoc(doc(db, BATCH_COLLECTION, batchId), {
+    periodLocked: false,
+    periodLockReason: `Unlocked by ${performedByName || performedBy}: ${reason}`,
+    statusHistory: [
+      ...batch.statusHistory.map(h => ({
+        ...h,
+        timestamp: h.timestamp instanceof Date ? Timestamp.fromDate(h.timestamp) : h.timestamp,
+      })),
+      {
+        status: batch.status,
+        timestamp: Timestamp.now(),
+        userId: performedBy,
+        userName: performedByName,
+        notes: `Period lock released: ${reason}`,
+      },
+    ],
+    updatedBy: performedBy,
+    updatedAt: Timestamp.now(),
+    version: batch.version + 1,
+  });
+
+  return getBatch(batchId) as Promise<PayrollBatch>;
+}
+
+/**
  * Calculate all payrolls in batch
  */
 export async function calculateBatch(
@@ -223,6 +322,23 @@ export async function calculateBatch(
 
   if (batch.status !== 'draft') {
     throw new Error(`Cannot calculate batch in ${batch.status} status`);
+  }
+
+  // Guard here as well as in recalculateBatch — this is the function that
+  // actually overwrites payroll docs (savePayroll uses setDoc with no
+  // merge, so the prior snapshot is gone), and it is reachable directly.
+  assertPeriodUnlocked(batch);
+
+  // Re-run: undo recoveries this batch applied on its previous calculation
+  // so the recompute reads RESTORED advance / loan / installment balances.
+  // We re-apply fresh recoveries at the end. Reversal is idempotent on
+  // payrollId (no-op if no matching history entry), so a first-time
+  // calculation with no prior payrolls is a clean no-op.
+  if (batch.payrollIds?.length) {
+    const priorPayrolls = await getPayrollsByIds(batch.payrollIds);
+    for (const prior of priorPayrolls) {
+      await reverseRecoveriesForPayroll(prior);
+    }
   }
 
   // Update status to calculating
@@ -337,13 +453,65 @@ export async function calculateBatch(
     progressCallback?.(progress);
   }
 
+  // Never lose a payslip this batch already produced.
+  //
+  // `payrollIds` is rebuilt from scratch on every run, so anyone the
+  // resolver no longer returns silently vanishes from the batch — their
+  // payroll document survives in Firestore but nothing links to it, so
+  // the employee list shrinks and the totals drop with no error. The
+  // period-aware resolver above removes the common cause (leavers), but
+  // a subsidiary transfer or an allocation edit can still do it, and a
+  // batch quietly paying fewer people than it did yesterday is the last
+  // thing that should be inferred from a shrinking number.
+  //
+  // Retained payslips also need their recoveries RE-APPLIED: the top of
+  // this function reversed the advance / loan instalments for every
+  // prior payroll on the assumption they were about to be recalculated.
+  // Without this, regenerating a batch quietly restores a leaver's
+  // advance balance — money the business already recovered.
+  const retainedPayrollIds = (batch.payrollIds ?? []).filter(id => !payrollIds.includes(id));
+  const retainedPayrolls = retainedPayrollIds.length > 0
+    ? await getPayrollsByIds(retainedPayrollIds)
+    : [];
+
+  for (const retained of retainedPayrolls) {
+    payrollIds.push(retained.id);
+    const allocationFactor = getEmployeeSubsidiaryAllocation(retained, batch.subsidiaryId);
+    const isHost = isHostSubsidiary(retained, batch.subsidiaryId);
+
+    totalGross += retained.grossPay * allocationFactor;
+    totalTaxableIncome += retained.taxableIncome * allocationFactor;
+    totalNSSFEmployer += retained.nssfBreakdown.employerContribution * allocationFactor;
+    totalOtherDeductions += retained.totalVoluntaryDeductions * allocationFactor;
+    totalNetPay += retained.netPay * allocationFactor;
+
+    if (isHost) {
+      totalPAYE += retained.payeBreakdown.netPAYE;
+      totalNSSFEmployee += retained.nssfBreakdown.employeeContribution;
+      totalLST += retained.lstBreakdown.monthlyLST;
+      totalDeductions += retained.totalDeductions;
+    } else {
+      totalDeductions += retained.totalVoluntaryDeductions * allocationFactor;
+    }
+  }
+
+  if (retainedPayrolls.length > 0) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[payroll-batch] ${batch.batchNumber}: retained ${retainedPayrolls.length} existing payslip(s) for employees the resolver no longer returns (${retainedPayrolls.map(p => p.employeeNumber).join(', ')}). They keep their previously calculated figures.`
+    );
+  }
+
   // Determine if CEO approval required
   const ceoApprovalRequired = totalNetPay >= DEFAULT_CEO_THRESHOLD;
 
   // Update batch with results
   const updatedData: Partial<PayrollBatch> = {
     payrollIds,
-    employeeCount: employees.length,
+    // Retained payslips are members of the batch, so they count. A head
+    // count that excluded them would disagree with both the payslip
+    // table and the totals.
+    employeeCount: employees.length + retainedPayrolls.length,
     calculatedCount: progress.completed,
     errorCount: progress.failed,
     errors: errors.length > 0 ? errors : undefined,
@@ -378,7 +546,7 @@ export async function calculateBatch(
       timestamp: new Date(),
       userId: performedBy,
       userName: performedByName,
-      notes: `Calculated ${progress.completed} of ${employees.length} employees${progress.failed > 0 ? `, ${progress.failed} failed` : ''}`
+      notes: `Calculated ${progress.completed} of ${employees.length} employees${progress.failed > 0 ? `, ${progress.failed} failed` : ''}${retainedPayrolls.length > 0 ? `, ${retainedPayrolls.length} existing payslip(s) retained` : ''}`
     }
   ];
 
@@ -394,6 +562,17 @@ export async function calculateBatch(
     })),
     updatedAt: Timestamp.now()
   });
+
+  // Amortise advances / loans / installment deductions as soon as the
+  // batch is calculated — Finance wants the balances to draw down in the
+  // working (pre-paid) batch, not only when it is finally marked paid.
+  // recordRecovery is idempotent on payrollId, so the later paid-time
+  // apply (processBatchPayment / markPayrollPaid) is a safe no-op, and a
+  // regenerate reverses these first (see top of this function).
+  const calculatedPayrolls = await getPayrollsByIds(payrollIds);
+  for (const payroll of calculatedPayrolls) {
+    await applyRecoveriesForPayroll(payroll);
+  }
 
   progress.status = 'complete';
   progressCallback?.(progress);
@@ -440,6 +619,11 @@ export async function recalculateBatch(
       `Cannot regenerate a batch in "${batch.status}" status. Cancel or reverse it first.`
     );
   }
+
+  // Status alone is not enough: a batch sitting in `calculated` or any
+  // review status stays regenerable indefinitely, and regenerating reads
+  // today's salary rather than the period's.
+  assertPeriodUnlocked(batch);
 
   // Snap status back to draft so calculateBatch's gate accepts it.
   // Bypasses VALID_STATUS_TRANSITIONS deliberately — this is an
@@ -664,8 +848,13 @@ export async function processPayments(
 
   await updateBatchStatus(batch, 'processing_payment', processedBy, processedByName, 'Processing payments');
 
-  // Get all payrolls in batch
-  const payrolls = await getBatchPayrolls(batchId);
+  // Get all member payrolls, then pay only the ones this subsidiary hosts.
+  // Under Model A a split employee is paid their FULL net pay once, by the
+  // host subsidiary; recipient sub-batches carry the employee for cost
+  // visibility only and settle their share via the intercompany recharge —
+  // they must not issue a second (scaled) payment to the same person.
+  const memberPayrolls = await getBatchPayrolls(batchId);
+  const payrolls = memberPayrolls.filter(p => isHostSubsidiary(p, batch.subsidiaryId));
 
   // Group by payment method
   const groupedPayments = groupPayrollsByPaymentMethod(payrolls);
@@ -866,6 +1055,17 @@ export async function cancelBatch(
     throw new Error(`Cannot cancel batch in ${batch.status} status`);
   }
 
+  // A calculated/under-review batch has already amortised its recoveries
+  // (see calculateBatch). Undo them so cancelling restores advance / loan
+  // balances. Idempotent on payrollId, so a never-calculated draft is a
+  // clean no-op.
+  if (batch.payrollIds?.length) {
+    const payrolls = await getPayrollsByIds(batch.payrollIds);
+    for (const payroll of payrolls) {
+      await reverseRecoveriesForPayroll(payroll);
+    }
+  }
+
   await updateBatchStatus(batch, 'cancelled', cancelledBy, cancelledByName, `Cancelled: ${reason}`);
 
   return getBatch(batchId) as Promise<PayrollBatch>;
@@ -897,7 +1097,7 @@ async function generateBatchNumber(
     where('year', '==', year),
     where('month', '==', month)
   );
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   const seq = snapshot.size + 1;
   
   return `${prefix}-${subCode}-${year}${monthStr}-${String(seq).padStart(2, '0')}`;
@@ -985,50 +1185,91 @@ export function isHostSubsidiary(
   return payroll.subsidiaryId === subsidiaryId;
 }
 
-async function getEmployeesForBatch(batch: PayrollBatch): Promise<Employee[]> {
-  // Match the rest of the system (PayrollPage, labor rate calculator) —
-  // probation and on-leave employees still get paid.
-  const ACTIVE_STATUSES = ['active', 'probation', 'on_leave'] as const;
+/**
+ * Payable for THIS batch's period.
+ *
+ * A batch pays a month, so membership is a question about that month —
+ * not about who happens to be active today. Someone terminated in March
+ * belongs in the March batch (their final, prorated part-month) and in
+ * every batch before it; regenerating February must still produce their
+ * February payslip. Filtering on current status alone deleted them from
+ * all of it the moment HR recorded the exit.
+ *
+ * Mirrors the per-employee gate in `calculateEmployeePayroll`, which
+ * would otherwise throw for anyone this resolver let through.
+ */
+function isPayableForBatchPeriod(employee: Employee, batch: PayrollBatch): boolean {
+  return isPayableForPeriod(employee, batch.year, batch.month);
+}
 
+/**
+ * Excluded is not the same as silent.
+ *
+ * A leaver with no recorded exit date is never enumerated (see
+ * `isTerminalWithoutRecordedExit`) — enumerating them only manufactures
+ * an `errors[]` entry per person, which is what "Calculated 15 of 21
+ * employees, 6 failed" was. But dropping them without a word would hide
+ * a data defect HR needs to fix, so name them once per run.
+ */
+function warnUnrecordedExits(batch: PayrollBatch, roster: Employee[]): void {
+  const skipped = roster.filter((e) => !e.isDeleted && isTerminalWithoutRecordedExit(e));
+  if (skipped.length === 0) return;
+  console.warn(
+    `[payroll-batch] ${batch.batchNumber}: skipped ${skipped.length} ${skipped.length === 1 ? 'employee' : 'employees'} with a terminal status but no recorded exit date (not enumerated, not counted as failed): ${skipped.map((e) => e.id).join(', ')}. Record the last working day on the employee record.`
+  );
+}
+
+async function getEmployeesForBatch(batch: PayrollBatch): Promise<Employee[]> {
   // If specific employees specified
   if (batch.employeeIds && batch.employeeIds.length > 0) {
     const employees: Employee[] = [];
-    // Firestore 'in' query limited to 10, need to batch
-    for (let i = 0; i < batch.employeeIds.length; i += 10) {
-      const chunk = batch.employeeIds.slice(i, i + 10);
+    // `documentId() in` is capped at 10 per query. The status filter that
+    // used to ride along here is gone — employment during the period is
+    // decided client-side, because it depends on the employmentPeriods
+    // array which Firestore cannot filter on. That also retires the
+    // 30-disjunction trap: chunk size no longer depends on how many
+    // statuses are payable.
+    const CHUNK = 10;
+    for (let i = 0; i < batch.employeeIds.length; i += CHUNK) {
+      const chunk = batch.employeeIds.slice(i, i + CHUNK);
       const chunkQuery = query(
         collection(db, EMPLOYEE_COLLECTION),
         where('id', 'in', chunk),
-        where('employmentStatus', 'in', ACTIVE_STATUSES as unknown as string[]),
       );
-      const snapshot = await getDocs(chunkQuery);
+      const snapshot = await withTimeout(getDocs(chunkQuery), 'Load');
       employees.push(...snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Employee)));
     }
-    return employees;
+    warnUnrecordedExits(batch, employees);
+    return employees.filter(e => isPayableForBatchPeriod(e, batch));
   }
 
-  // Pull all active employees, then filter client-side by allocation.
+  // Pull the roster, then filter client-side by period and allocation.
   // Firestore array-contains can't match by sub-field on object arrays,
   // and the read volume is small (single-org HR scale). The filter
   // catches BOTH:
   //   - employees with primary subsidiaryId === batch.subsidiaryId
   //     and no explicit allocation array
   //   - employees whose subsidiaryAllocations include this subsidiary
+  // Only the department filter stays in the query. Deletion and
+  // period-payability are decided client-side: `employmentPeriods` is an
+  // object array Firestore cannot filter on, and pairing a second
+  // equality with the department `in` would demand a composite index
+  // that does not exist (a missing index fails the whole run).
   const q = batch.departmentIds && batch.departmentIds.length > 0
     ? query(
         collection(db, EMPLOYEE_COLLECTION),
         where('position.departmentId', 'in', batch.departmentIds),
-        where('employmentStatus', 'in', ACTIVE_STATUSES as unknown as string[]),
       )
-    : query(
-        collection(db, EMPLOYEE_COLLECTION),
-        where('employmentStatus', 'in', ACTIVE_STATUSES as unknown as string[]),
-      );
+    : query(collection(db, EMPLOYEE_COLLECTION));
 
-  const snapshot = await getDocs(q);
-  const allActive = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Employee));
+  const snapshot = await withTimeout(getDocs(q), 'Load');
+  const roster = snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Employee));
+  warnUnrecordedExits(batch, roster);
+  const payableThisPeriod = roster.filter(
+    e => !e.isDeleted && isPayableForBatchPeriod(e, batch),
+  );
 
-  let employees = allActive.filter(
+  let employees = payableThisPeriod.filter(
     (e) => getEmployeeSubsidiaryAllocation(e, batch.subsidiaryId) > 0,
   );
 
@@ -1044,9 +1285,9 @@ async function getEmployeesForBatch(batch: PayrollBatch): Promise<Employee[]> {
   if (employees.length === 0 && !batch.monthlyRunId) {
     // eslint-disable-next-line no-console
     console.warn(
-      `[payroll-batch] No employees matched subsidiary "${batch.subsidiaryId}" (by primary or allocation) for batch ${batch.batchNumber}. Falling back to all active employees.`
+      `[payroll-batch] No employees matched subsidiary "${batch.subsidiaryId}" (by primary or allocation) for batch ${batch.batchNumber}. Falling back to all employees payable for this period.`
     );
-    employees = allActive;
+    employees = payableThisPeriod;
   }
 
   // eslint-disable-next-line no-console
@@ -1122,7 +1363,7 @@ function createPaymentBatchRecord(
  */
 export async function getBatch(batchId: string): Promise<PayrollBatch | null> {
   const docRef = doc(db, BATCH_COLLECTION, batchId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   
   if (!docSnap.exists()) return null;
   
@@ -1171,7 +1412,7 @@ export async function getBatchForPeriod(
     firestoreLimit(1)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   if (snapshot.empty) return null;
   
   return getBatch(snapshot.docs[0].id);
@@ -1202,7 +1443,7 @@ export async function listBatches(
 
   q = query(q, orderBy(sort.field, sort.direction), firestoreLimit(pageSize));
 
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   const batches: PayrollBatch[] = [];
   
   for (const docSnap of snapshot.docs) {
@@ -1213,29 +1454,67 @@ export async function listBatches(
   return batches;
 }
 
+function mapPayrollDoc(id: string, data: Record<string, unknown>): EmployeePayroll {
+  return {
+    id,
+    ...data,
+    periodStart: convertTimestampToDate(data.periodStart),
+    periodEnd: convertTimestampToDate(data.periodEnd),
+    paymentDate: convertTimestampToDate(data.paymentDate),
+    calculatedAt: convertTimestampToDate(data.calculatedAt),
+    createdAt: convertTimestampToDate(data.createdAt),
+    updatedAt: data.updatedAt ? convertTimestampToDate(data.updatedAt) : undefined,
+  } as EmployeePayroll;
+}
+
 /**
- * Get payrolls in a batch
+ * Get all payroll records that belong to a batch.
+ *
+ * Membership is read from the batch's own `payrollIds` array, which is
+ * the authoritative member list written by calculateBatch and — unlike
+ * the per-payroll `payrollPeriodId` field — is NOT clobbered when a
+ * sibling sub-batch recalculates the same shared payroll doc.
+ *
+ * Why this matters for split employees: there is exactly one payroll doc
+ * per employee per period, but a split employee belongs to several
+ * sub-batches (1 host + N recipients). The single scalar `payrollPeriodId`
+ * can only point at one of them and is reset to '' on every recalc, so
+ * relying on it dropped split employees from the "Employees in this batch"
+ * list (and made the header totals fail to tally). Reading `payrollIds`
+ * returns the complete, stable membership; the panel then scales each row
+ * by the employee's allocation for this subsidiary so the list totals
+ * match the header KPIs.
+ *
+ * Falls back to the legacy `payrollPeriodId == batchId` query for very old
+ * batches calculated before `payrollIds` was populated.
  */
 export async function getBatchPayrolls(batchId: string): Promise<EmployeePayroll[]> {
-  const q = query(
-    collection(db, PAYROLL_COLLECTION),
-    where('payrollPeriodId', '==', batchId)
-  );
-  
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map(d => {
-    const data = d.data();
-    return {
-      id: d.id,
-      ...data,
-      periodStart: convertTimestampToDate(data.periodStart),
-      periodEnd: convertTimestampToDate(data.periodEnd),
-      paymentDate: convertTimestampToDate(data.paymentDate),
-      calculatedAt: convertTimestampToDate(data.calculatedAt),
-      createdAt: convertTimestampToDate(data.createdAt),
-      updatedAt: data.updatedAt ? convertTimestampToDate(data.updatedAt) : undefined
-    };
-  }) as EmployeePayroll[];
+  const batch = await getBatch(batchId);
+  const ids = batch?.payrollIds ?? [];
+
+  if (ids.length === 0) {
+    // Legacy fallback: older batches without a stored member list.
+    const q = query(
+      collection(db, PAYROLL_COLLECTION),
+      where('payrollPeriodId', '==', batchId),
+    );
+    const snapshot = await withTimeout(getDocs(q), 'Load');
+    return snapshot.docs.map(d => mapPayrollDoc(d.id, d.data()));
+  }
+
+  // Load member docs by id. Firestore `in` (documentId) is capped at 10,
+  // so chunk. HR scale is small, so the read volume is trivial.
+  const results: EmployeePayroll[] = [];
+  for (let i = 0; i < ids.length; i += 10) {
+    const chunk = ids.slice(i, i + 10);
+    const chunkQuery = query(
+      collection(db, PAYROLL_COLLECTION),
+      where(documentId(), 'in', chunk),
+    );
+    const snapshot = await withTimeout(getDocs(chunkQuery), 'Load');
+    snapshot.docs.forEach(d => results.push(mapPayrollDoc(d.id, d.data())));
+  }
+  return results;
 }
 
 /**
@@ -1243,7 +1522,7 @@ export async function getBatchPayrolls(batchId: string): Promise<EmployeePayroll
  */
 async function getSubsidiary(subsidiaryId: string): Promise<{ name: string; code?: string } | null> {
   const docRef = doc(db, SUBSIDIARY_COLLECTION, subsidiaryId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   
   if (!docSnap.exists()) {
     // Return a default based on ID
@@ -1272,7 +1551,7 @@ export async function getBatchStatistics(subsidiaryId: string, year: number): Pr
     where('year', '==', year)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   
   const byStatus: Record<string, number> = {};
   let totalPaid = 0;
