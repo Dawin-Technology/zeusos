@@ -20,7 +20,10 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
-  X
+  X,
+  Lock,
+  Unlock,
+  RefreshCw
 } from 'lucide-react';
 
 import {
@@ -29,6 +32,7 @@ import {
 } from '../types/payroll-batch.types';
 import { formatCurrency } from '../utils/tax-calculator';
 import { KPIGrid, KPICard } from '@/shared/components/data-display';
+import { PersonName } from '@/shared/people';
 
 // ============================================================================
 // Types
@@ -45,11 +49,25 @@ interface PayrollBatchDetailProps {
   onReject: (comments: string) => void;
   onReturn: (comments: string) => void;
   onProcessPayment: () => void;
+  /** Optional — fan an approved batch out into the finance disbursement queue
+   *  (one expenditure item per employee). When provided, a "Send to Finance"
+   *  action replaces the manual payment path. */
+  onQueueDisbursements?: () => void;
+  /** Optional — re-check settlement of a fanned-out batch and finalise it. */
+  onReconcileDisbursements?: () => void;
   onDownloadPayslips: () => void;
   onDownloadReport: () => void;
+  /** Export the whole batch as a branded PDF (summary + employee table).
+   *  Available once the batch is calculated, not just after payment. */
+  onExportPdf?: () => void;
   /** Optional — when provided, a Reverse button appears for paid batches.
    *  Confirmed with a reason prompt before firing. */
   onReverse?: (reason: string) => void;
+  /** Optional — lock the period once its figures are reconciled against what
+   *  was actually paid. Hides every path that would rewrite its payslips. */
+  onLockPeriod?: (reason?: string) => void;
+  /** Optional — release the lock. Reason is mandatory. */
+  onUnlockPeriod?: (reason: string) => void;
 }
 
 // ============================================================================
@@ -200,9 +218,14 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
   onReject,
   onReturn,
   onProcessPayment,
+  onQueueDisbursements,
+  onReconcileDisbursements,
   onDownloadPayslips,
   onDownloadReport,
-  onReverse
+  onExportPdf,
+  onReverse,
+  onLockPeriod,
+  onUnlockPeriod
 }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
@@ -228,16 +251,52 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
   };
 
   // Action permissions
-  const canCalculate = batch.status === 'draft';
+  // A locked period is reconciled and final: recalculating it would restate
+  // its payslips using today's salary figures, so every path that writes
+  // payroll docs is hidden rather than merely erroring on click.
+  const isPeriodLocked = !!batch.periodLocked;
+  const canCalculate = batch.status === 'draft' && !isPeriodLocked;
   const canSubmit = batch.status === 'calculated' && batch.errorCount === 0;
   const canApprove = ['hr_review', 'finance_review', 'ceo_review'].includes(batch.status);
   const canProcessPayment = batch.status === 'approved';
+  // Fan-out to finance: offered on an approved batch not yet queued. Once
+  // queued, the batch moves to processing_payment and carries queue-item ids.
+  const alreadyQueued = !!batch.expenditureQueueIds?.length;
+  const canQueueDisbursements = !!onQueueDisbursements && batch.status === 'approved' && !alreadyQueued;
+  const canReconcileDisbursements =
+    !!onReconcileDisbursements && batch.status === 'processing_payment' && alreadyQueued;
   const canDownload = batch.status === 'paid';
   const canReverse = batch.status === 'paid' && !!onReverse;
-  // Regenerate is offered for any pre-approval state. Once approved or
-  // paid, the batch must be cancelled / reversed first.
-  const canRecalculate = ['calculated', 'hr_review', 'finance_review', 'ceo_review'].includes(batch.status);
+  // The branded PDF export is useful the moment numbers exist — through
+  // review, approval and payment — not only after the batch is paid.
+  const canExportPdf = !!onExportPdf && [
+    'calculated', 'hr_review', 'finance_review', 'ceo_review',
+    'approved', 'processing_payment', 'paid',
+  ].includes(batch.status);
+  // A batch is "stalled" if it is parked in `calculating` but this session
+  // isn't the one running it — i.e. a previous calculation was interrupted
+  // (page closed, lost connection, crash) and left the status hanging.
+  // Such a batch shows neither Calculate (needs draft) nor the normal
+  // Regenerate (needs calculated), so without this it can't be recovered.
+  const isStalled = batch.status === 'calculating' && !isCalculating;
+  // Regenerate is offered for any pre-approval state, plus a stalled
+  // calculating batch (to reset and recover it). Once approved or paid,
+  // the batch must be cancelled / reversed first.
+  const canRecalculate =
+    (['calculated', 'hr_review', 'finance_review', 'ceo_review'].includes(batch.status) ||
+      isStalled) &&
+    !isPeriodLocked;
   const [confirmRegenOpen, setConfirmRegenOpen] = useState(false);
+  // Locking is offered once there are numbers to freeze. Draft batches have
+  // nothing reconciled yet, and there is no point locking a cancelled one.
+  const canLockPeriod =
+    !isPeriodLocked &&
+    !!onLockPeriod &&
+    !['draft', 'calculating', 'cancelled'].includes(batch.status);
+  const [lockDialogOpen, setLockDialogOpen] = useState(false);
+  const [unlockDialogOpen, setUnlockDialogOpen] = useState(false);
+  const [lockReason, setLockReason] = useState('');
+  const [unlockReason, setUnlockReason] = useState('');
 
   // Format period
   const periodLabel = new Date(batch.year, batch.month - 1).toLocaleDateString('en-US', { 
@@ -277,7 +336,29 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
                 title="Recalculate all payslips with the latest salary, attendance, and overtime data. Resets approval state."
               >
                 <RotateCcw className="h-4 w-4" />
-                {isCalculating ? 'Regenerating...' : 'Regenerate'}
+                {isCalculating ? 'Regenerating...' : isStalled ? 'Reset & recalculate' : 'Regenerate'}
+              </button>
+            )}
+
+            {canLockPeriod && (
+              <button
+                onClick={() => { setLockReason(''); setLockDialogOpen(true); }}
+                className="flex items-center gap-2 px-4 py-2 border border-gray-300 bg-white text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
+                title="Freeze this period once its figures match what was actually paid. Prevents recalculation restating them at today's salaries."
+              >
+                <Lock className="h-4 w-4" />
+                Lock Period
+              </button>
+            )}
+
+            {isPeriodLocked && onUnlockPeriod && (
+              <button
+                onClick={() => { setUnlockReason(''); setUnlockDialogOpen(true); }}
+                className="flex items-center gap-2 px-4 py-2 border border-gray-300 bg-white text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
+                title="Release the lock in order to restate this period"
+              >
+                <Unlock className="h-4 w-4" />
+                Unlock Period
               </button>
             )}
 
@@ -320,13 +401,36 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
             {canProcessPayment && (
               <button
                 onClick={onProcessPayment}
-                className="flex items-center gap-2 px-4 py-2 bg-[var(--rag-blue)] text-white rounded-md hover:bg-[var(--rag-blue)] transition-colors"
+                className="flex items-center gap-2 px-4 py-2 border border-[var(--border-subtle)] rounded-md hover:bg-[var(--bg-sunken)] transition-colors"
+                title="Manual path: record payments made outside the system"
               >
                 <CreditCard className="h-4 w-4" />
                 Process Payment
               </button>
             )}
-            
+
+            {canQueueDisbursements && (
+              <button
+                onClick={onQueueDisbursements}
+                className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
+                title="Send each employee's net pay to the finance disbursement queue, where it is authorized and paid via the payout provider."
+              >
+                <Send className="h-4 w-4" />
+                Send {batch.employeeCount} to Finance
+              </button>
+            )}
+
+            {canReconcileDisbursements && (
+              <button
+                onClick={onReconcileDisbursements}
+                className="flex items-center gap-2 px-4 py-2 border border-blue-300 bg-blue-50 text-blue-700 rounded-md hover:bg-blue-100 transition-colors"
+                title="Re-check whether the fanned-out payments have settled, and finalise the batch when they all have."
+              >
+                <RefreshCw className="h-4 w-4" />
+                Refresh disbursement status
+              </button>
+            )}
+
             {canDownload && (
               <>
                 <button
@@ -344,6 +448,17 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
                   Download Report
                 </button>
               </>
+            )}
+
+            {canExportPdf && (
+              <button
+                onClick={onExportPdf}
+                className="flex items-center gap-2 px-4 py-2 border border-gray-300 text-gray-700 rounded-md hover:bg-gray-50 transition-colors"
+                title="Export this batch as a branded PDF (summary + employee details)"
+              >
+                <Download className="h-4 w-4" />
+                Export PDF
+              </button>
             )}
 
             {canReverse && (
@@ -364,6 +479,57 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
           <ProgressBar progress={calculationProgress} />
         )}
 
+        {/* Period lock notice */}
+        {isPeriodLocked && (
+          <div className="mt-4 p-4 bg-gray-50 border border-gray-200 rounded-lg flex items-start gap-3">
+            <Lock className="h-5 w-5 text-gray-500 flex-shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-gray-800">Period locked</p>
+              <p className="text-sm text-gray-600 mt-1">
+                These figures have been reconciled and are final. Recalculating would rewrite
+                every payslip in this batch using today&apos;s salary figures, so calculation is
+                disabled.
+                {batch.periodLockedByName ? ` Locked by ${batch.periodLockedByName}.` : ''}
+                {batch.periodLockReason ? ` ${batch.periodLockReason}` : ''}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Disbursement fan-out notice */}
+        {alreadyQueued && (
+          <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg flex items-start gap-3">
+            <Send className="h-5 w-5 text-blue-500 flex-shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-blue-800">
+                Sent to finance — {batch.expenditureQueueIds?.length ?? 0} payment(s) queued
+              </p>
+              <p className="text-sm text-blue-700 mt-1">
+                Each employee&apos;s net pay is now an item in the finance disbursement queue, to be
+                authorized and paid via the payout provider. This batch finalises as paid once every
+                payment settles — use <span className="font-medium">Refresh disbursement status</span>{' '}
+                to re-check.
+                {batch.disbursementQueuedByName ? ` Queued by ${batch.disbursementQueuedByName}.` : ''}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Stalled-calculation recovery notice */}
+        {isStalled && (
+          <div className="mt-4 p-4 bg-amber-50 border border-amber-200 rounded-lg flex items-start gap-3">
+            <AlertCircle className="h-5 w-5 text-amber-500 flex-shrink-0 mt-0.5" />
+            <div className="flex-1 min-w-0">
+              <p className="font-medium text-amber-800">This batch stalled while calculating</p>
+              <p className="text-sm text-amber-700 mt-1">
+                A previous calculation didn't finish — usually because the page was closed or lost
+                connection mid-run. Click <span className="font-medium">Reset &amp; recalculate</span> to
+                reset it and run the calculation again.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Errors Alert */}
         {batch.errorCount > 0 && (
           <div className="mt-4 p-4 bg-[var(--rag-red-soft)] border border-[var(--rag-red)] rounded-lg flex items-start gap-3">
@@ -379,7 +545,7 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
                 <ul className="mt-3 space-y-1 max-h-60 overflow-y-auto text-xs text-[var(--rag-red)] font-mono">
                   {batch.errors.map((e, i) => (
                     <li key={`${e.employeeId}-${i}`} className="border-l-2 border-[var(--rag-red)] pl-2">
-                      <span className="font-sans font-medium">{e.employeeName || e.employeeId}</span>
+                      <span className="font-sans font-medium">{e.employeeName || <PersonName id={e.employeeId} />}</span>
                       {' — '}{e.error}
                     </li>
                   ))}
@@ -733,6 +899,130 @@ export const PayrollBatchDetail: React.FC<PayrollBatchDetailProps> = ({
                 className="px-4 py-2 text-sm bg-[var(--rag-red)] text-white rounded-md hover:bg-[var(--rag-red)] disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Yes, reverse
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lock-period confirmation */}
+      {lockDialogOpen && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-full bg-gray-100 flex-shrink-0">
+                <Lock className="h-5 w-5 text-gray-700" />
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900">
+                  Lock {periodLabel} for {batch.subsidiaryName}?
+                </h3>
+                <p className="text-sm text-gray-600 mt-1">
+                  Lock a period once its figures match what was actually paid. Calculate and
+                  Regenerate are then disabled for this batch.
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-md bg-gray-50 border border-gray-200 p-3 text-xs text-gray-700 space-y-2">
+              <p>
+                Recalculation is not a replay — it re-reads salary as it stands today and
+                overwrites each payslip in place. For a reconciled period that silently restates
+                history and moves any accounting entries derived from it.
+              </p>
+              <p className="font-medium">
+                Do not lock a period you are still backfilling or adjusting. You can unlock later,
+                but it is recorded.
+              </p>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-gray-700">
+                Note (optional, shown on the batch)
+              </label>
+              <textarea
+                value={lockReason}
+                onChange={(e) => setLockReason(e.target.value)}
+                className="mt-1 block w-full text-sm border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-1 focus:ring-gray-500 focus:border-gray-500"
+                rows={2}
+                placeholder="e.g. Reconciled against June bank statements."
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setLockDialogOpen(false)}
+                className="px-4 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={!onLockPeriod}
+                onClick={() => {
+                  if (!onLockPeriod) return;
+                  setLockDialogOpen(false);
+                  onLockPeriod(lockReason.trim() || undefined);
+                }}
+                className="px-4 py-2 text-sm bg-gray-800 text-white rounded-md hover:bg-gray-900 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Lock period
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unlock-period confirmation */}
+      {unlockDialogOpen && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2 rounded-full bg-amber-100 flex-shrink-0">
+                <Unlock className="h-5 w-5 text-amber-700" />
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-gray-900">
+                  Unlock {periodLabel} for {batch.subsidiaryName}?
+                </h3>
+                <p className="text-sm text-gray-600 mt-1">
+                  This re-enables recalculation for a period whose figures were signed off as
+                  final. Anyone regenerating afterwards will restate its payslips at today&apos;s
+                  salary figures.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-gray-700">
+                Reason (required, kept in status history)
+              </label>
+              <textarea
+                value={unlockReason}
+                onChange={(e) => setUnlockReason(e.target.value)}
+                className="mt-1 block w-full text-sm border border-gray-300 rounded-md p-2 focus:outline-none focus:ring-1 focus:ring-amber-500 focus:border-amber-500"
+                rows={3}
+                placeholder="e.g. Overtime for two staff was omitted; period must be restated."
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setUnlockDialogOpen(false)}
+                className="px-4 py-2 text-sm border border-gray-300 rounded-md hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={!unlockReason.trim() || !onUnlockPeriod}
+                onClick={() => {
+                  const reason = unlockReason.trim();
+                  if (!reason || !onUnlockPeriod) return;
+                  setUnlockDialogOpen(false);
+                  onUnlockPeriod(reason);
+                }}
+                className="px-4 py-2 text-sm bg-amber-600 text-white rounded-md hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Unlock period
               </button>
             </div>
           </div>

@@ -33,6 +33,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../../../shared/services/firebase/firestore';
 import type { EmployeePayroll } from '../types/payroll.types';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 const PAYROLL_COLLECTION = 'payroll';
 const SUBSIDIARY_COLLECTION = 'subsidiaries';
@@ -84,7 +85,7 @@ export async function getRechargeScheduleForPeriod(
     where('year', '==', year),
     where('month', '==', month),
   );
-  const snap = await getDocs(q);
+  const snap = await withTimeout(getDocs(q), 'Load');
   const payrolls = snap.docs
     .map(d => ({ id: d.id, ...d.data() } as EmployeePayroll))
     .filter(p => {
@@ -100,7 +101,7 @@ export async function getRechargeScheduleForPeriod(
   const resolveName = async (id: string): Promise<string> => {
     if (subsidiaryNames.has(id)) return subsidiaryNames.get(id) as string;
     try {
-      const sSnap = await getDoc(doc(db, SUBSIDIARY_COLLECTION, id));
+      const sSnap = await withTimeout(getDoc(doc(db, SUBSIDIARY_COLLECTION, id)), 'Load');
       const name = (sSnap.data()?.name as string) || id;
       subsidiaryNames.set(id, name);
       return name;

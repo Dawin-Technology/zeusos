@@ -13,12 +13,10 @@ import {
   doc,
   getDoc,
   getDocs,
-  updateDoc,
   query,
   where,
   orderBy,
-  Timestamp,
-  writeBatch,
+  Timestamp
 } from 'firebase/firestore';
 import { db } from '../../../../shared/services/firebase/firestore';
 
@@ -41,6 +39,8 @@ import {
   processPayments,
   cancelBatch,
 } from './payroll-batch.service';
+import { updateDoc, writeBatch } from '@/shared/services/firebase/firestore-writes';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 const MONTHLY_RUN_COLLECTION = 'monthlyPayrollRuns';
 const BATCH_COLLECTION = 'payrollBatches';
@@ -65,7 +65,7 @@ async function resolveActiveSubsidiaries(): Promise<Array<{ id: string; name: st
     collection(db, SUBSIDIARY_COLLECTION),
     where('status', '==', 'active'),
   );
-  const snap = await getDocs(q);
+  const snap = await withTimeout(getDocs(q), 'Load');
   if (!snap.empty) {
     return snap.docs.map(d => {
       const data = d.data() as { name?: string };
@@ -212,7 +212,7 @@ export async function generateMonthlyRun(
     collection(db, MONTHLY_RUN_COLLECTION),
     where('period', '==', period),
   );
-  const existingSnap = await getDocs(existingQ);
+  const existingSnap = await withTimeout(getDocs(existingQ), 'Load');
   const blocker = existingSnap.docs.find(d => {
     const s = (d.data() as { status?: string }).status;
     return s !== 'cancelled';
@@ -224,7 +224,7 @@ export async function generateMonthlyRun(
   // Resolve subsidiaries
   const subsidiaries = input.subsidiaryIds
     ? (await Promise.all(input.subsidiaryIds.map(async id => {
-        const snap = await getDoc(doc(db, SUBSIDIARY_COLLECTION, id));
+        const snap = await withTimeout(getDoc(doc(db, SUBSIDIARY_COLLECTION, id)), 'Load');
         return { id, name: (snap.data()?.name as string) || id };
       })))
     : await resolveActiveSubsidiaries();
@@ -302,7 +302,7 @@ export async function generateMonthlyRun(
  * Fetch a monthly run by id.
  */
 export async function getMonthlyRun(runId: string): Promise<MonthlyPayrollRun | null> {
-  const snap = await getDoc(doc(db, MONTHLY_RUN_COLLECTION, runId));
+  const snap = await withTimeout(getDoc(doc(db, MONTHLY_RUN_COLLECTION, runId)), 'Load');
   if (!snap.exists()) return null;
   return { id: snap.id, ...snap.data() } as MonthlyPayrollRun;
 }
@@ -317,7 +317,7 @@ export async function listMonthlyRuns(filters?: { year?: number }): Promise<Mont
     q = query(q, where('year', '==', filters.year));
   }
   q = query(q, orderBy('period', 'desc'));
-  const snap = await getDocs(q);
+  const snap = await withTimeout(getDocs(q), 'Load');
   return snap.docs.map(d => ({ id: d.id, ...d.data() } as MonthlyPayrollRun));
 }
 
@@ -333,7 +333,7 @@ export async function recomputeAggregates(runId: string): Promise<MonthlyPayroll
 
   const children: PayrollBatch[] = [];
   for (const id of run.subBatchIds) {
-    const cSnap = await getDoc(doc(db, BATCH_COLLECTION, id));
+    const cSnap = await withTimeout(getDoc(doc(db, BATCH_COLLECTION, id)), 'Load');
     if (cSnap.exists()) {
       children.push({ id: cSnap.id, ...cSnap.data() } as PayrollBatch);
     }
@@ -435,7 +435,7 @@ async function runBulkAction(
   const result: BulkResult = { attempted: 0, succeeded: 0, failed: [] };
 
   for (const id of run.subBatchIds) {
-    const snap = await getDoc(doc(db, BATCH_COLLECTION, id));
+    const snap = await withTimeout(getDoc(doc(db, BATCH_COLLECTION, id)), 'Load');
     if (!snap.exists()) continue;
     const child = { id: snap.id, ...snap.data() } as PayrollBatch;
     if (!applicableWhen(child.status)) continue;

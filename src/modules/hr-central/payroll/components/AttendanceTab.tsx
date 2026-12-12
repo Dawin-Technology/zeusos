@@ -24,7 +24,12 @@ import { AttendanceImportDialog } from './AttendanceImportDialog';
 
 interface AttendanceTabProps {
   period: string;
-  employees: Array<{ id: string; fullName: string; employeeNumber?: string }>;
+  employees: Array<{
+    id: string;
+    fullName: string;
+    employeeNumber?: string;
+    workSchedule?: import('../../types/employee.types').WorkSchedule;
+  }>;
 }
 
 export function AttendanceTab({ period, employees }: AttendanceTabProps) {

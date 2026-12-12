@@ -25,6 +25,8 @@ import {
   DropdownMenuTrigger,
 } from '@/core/components/ui/dropdown-menu';
 import type { AttendanceRecord, AttendanceStatus } from '../types/payroll-records.types';
+import type { WorkSchedule } from '../../types/employee.types';
+import { getScheduledDayWeight, isScheduledWorkday } from '../../utils/work-schedule.utils';
 
 export interface MatrixCellChange {
   employeeId: string;
@@ -34,14 +36,15 @@ export interface MatrixCellChange {
 
 interface Props {
   period: string; // YYYY-MM
-  employees: Array<{ id: string; fullName: string; employeeNumber?: string }>;
+  employees: Array<{ id: string; fullName: string; employeeNumber?: string; workSchedule?: WorkSchedule }>;
   records: AttendanceRecord[];
   loading?: boolean;
   saving?: boolean;
   onSave: (changes: MatrixCellChange[]) => Promise<void>;
 }
 
-// Editable statuses (weekend is auto-derived; not user-selectable per cell).
+// Editable statuses (off days are auto-derived from each employee's
+// work schedule; not user-selectable per cell).
 const PICKABLE_STATUSES: AttendanceStatus[] = [
   'present', 'absent', 'late', 'half_day', 'leave', 'sick', 'holiday',
 ];
@@ -54,14 +57,14 @@ const STATUS_META: Record<AttendanceStatus, { letter: string; label: string; bg:
   leave:    { letter: 'LV', label: 'Leave',     bg: 'bg-[var(--rag-blue-soft)]',   text: 'text-[var(--rag-blue)]' },
   sick:     { letter: 'S',  label: 'Sick',      bg: 'bg-[var(--rag-red-soft)]',   text: 'text-[var(--rag-red)]' },
   holiday:  { letter: 'PH', label: 'Holiday',   bg: 'bg-[var(--rag-blue-soft)]', text: 'text-[var(--rag-blue)]' },
-  weekend:  { letter: '·',  label: 'Weekend',   bg: 'bg-[var(--bg-sunken)]',   text: 'text-[var(--fg-tertiary)]' },
+  weekend:  { letter: '·',  label: 'Off day',   bg: 'bg-[var(--bg-sunken)]',   text: 'text-[var(--fg-tertiary)]' },
 };
 
 function cellKey(employeeId: string, date: string): string {
   return `${employeeId}|${date}`;
 }
 
-function buildMonthDays(period: string): Array<{ date: string; day: number; weekday: number; isWeekend: boolean }> {
+function buildMonthDays(period: string): Array<{ date: string; day: number; weekday: number }> {
   const [yStr, mStr] = period.split('-');
   const year = Number(yStr);
   const month = Number(mStr); // 1-based
@@ -69,12 +72,10 @@ function buildMonthDays(period: string): Array<{ date: string; day: number; week
   const out = [];
   for (let day = 1; day <= totalDays; day++) {
     const d = new Date(year, month - 1, day);
-    const weekday = d.getDay(); // 0 = Sunday
     out.push({
       date: `${yStr}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
       day,
-      weekday,
-      isWeekend: weekday === 0 || weekday === 6,
+      weekday: d.getDay(), // 0 = Sunday
     });
   }
   return out;
@@ -105,6 +106,21 @@ export function AttendanceMatrix({
     [employees],
   );
 
+  // Per-employee scheduled work days: five-day staff are Mon–Fri, six-day
+  // staff include Saturday (half day). No schedule → Mon–Fri default.
+  const worksOn = (emp: { workSchedule?: WorkSchedule }, weekday: number): boolean =>
+    isScheduledWorkday(emp.workSchedule, weekday);
+
+  // A column is greyed out only when nobody is scheduled that day (e.g. Sunday).
+  const dayHasAnyoneScheduled = useMemo(() => {
+    const m = new Map<number, boolean>();
+    for (let wd = 0; wd <= 6; wd++) {
+      m.set(wd, sortedEmployees.some(e => worksOn(e, wd)));
+    }
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedEmployees]);
+
   const setCell = (employeeId: string, date: string, status: AttendanceStatus) => {
     setDirty(prev => {
       const next = new Map(prev);
@@ -119,11 +135,13 @@ export function AttendanceMatrix({
     });
   };
 
-  /** Apply a status to every cell in a single day for all employees. */
+  /** Apply a status to every scheduled employee's cell in a single day. */
   const setColumnAll = (date: string, status: AttendanceStatus) => {
+    const weekday = new Date(date).getDay();
     setDirty(prev => {
       const next = new Map(prev);
       for (const emp of sortedEmployees) {
+        if (!worksOn(emp, weekday)) continue;
         const k = cellKey(emp.id, date);
         if (savedByKey.get(k) === status) {
           next.delete(k);
@@ -135,12 +153,13 @@ export function AttendanceMatrix({
     });
   };
 
-  /** Apply a status to every cell in a row (working days only). */
+  /** Apply a status to every cell in a row (the employee's scheduled days only). */
   const setRowAll = (employeeId: string, status: AttendanceStatus) => {
+    const emp = sortedEmployees.find(e => e.id === employeeId);
     setDirty(prev => {
       const next = new Map(prev);
       for (const day of days) {
-        if (day.isWeekend) continue;
+        if (!emp || !worksOn(emp, day.weekday)) continue;
         const k = cellKey(employeeId, day.date);
         if (savedByKey.get(k) === status) {
           next.delete(k);
@@ -152,13 +171,13 @@ export function AttendanceMatrix({
     });
   };
 
-  /** Fill every blank working-day cell with Present. */
+  /** Fill every blank scheduled-day cell with Present. */
   const fillUnrecordedPresent = () => {
     setDirty(prev => {
       const next = new Map(prev);
       for (const emp of sortedEmployees) {
         for (const day of days) {
-          if (day.isWeekend) continue;
+          if (!worksOn(emp, day.weekday)) continue;
           const k = cellKey(emp.id, day.date);
           if (savedByKey.has(k)) continue;
           if (next.has(k)) continue;
@@ -182,24 +201,26 @@ export function AttendanceMatrix({
     setDirty(new Map());
   };
 
-  const resolveCell = (employeeId: string, date: string, isWeekend: boolean): AttendanceStatus | null => {
+  const resolveCell = (employeeId: string, date: string, isOffDay: boolean): AttendanceStatus | null => {
     const k = cellKey(employeeId, date);
     if (dirty.has(k)) return dirty.get(k)!;
     if (savedByKey.has(k)) return savedByKey.get(k)!;
-    if (isWeekend) return 'weekend';
+    if (isOffDay) return 'weekend';
     return null;
   };
 
-  // Per-employee summary in the right footer column.
+  // Per-employee summary in the right footer column. Scheduled half days
+  // (a Saturday half day) contribute their day weight (0.5) when worked.
   const summaries = useMemo(() => {
     const out = new Map<string, { worked: number; absent: number; leave: number; sick: number; unrecorded: number }>();
     for (const emp of sortedEmployees) {
       let worked = 0, absent = 0, leave = 0, sick = 0, unrecorded = 0;
       for (const day of days) {
-        if (day.isWeekend) continue;
+        const weight = getScheduledDayWeight(emp.workSchedule, day.weekday);
+        if (weight === 0) continue;
         const status = resolveCell(emp.id, day.date, false);
-        if (status === 'present' || status === 'late') worked++;
-        else if (status === 'half_day') worked += 0.5;
+        if (status === 'present' || status === 'late') worked += weight;
+        else if (status === 'half_day') worked += Math.min(0.5, weight);
         else if (status === 'absent') absent++;
         else if (status === 'leave') leave++;
         else if (status === 'sick') sick++;
@@ -280,7 +301,7 @@ export function AttendanceMatrix({
                 {days.map(d => (
                   <th
                     key={d.date}
-                    className={`px-1 py-2 text-center font-medium border-r border-[var(--border-subtle)] ${d.isWeekend ? 'bg-[var(--bg-sunken)] text-[var(--fg-tertiary)]' : 'text-muted-foreground'}`}
+                    className={`px-1 py-2 text-center font-medium border-r border-[var(--border-subtle)] ${!dayHasAnyoneScheduled.get(d.weekday) ? 'bg-[var(--bg-sunken)] text-[var(--fg-tertiary)]' : 'text-muted-foreground'}`}
                     style={{ minWidth: 32 }}
                   >
                     <DropdownMenu>
@@ -342,13 +363,14 @@ export function AttendanceMatrix({
                       </DropdownMenu>
                     </td>
                     {days.map(d => {
-                      const status = resolveCell(emp.id, d.date, d.isWeekend);
+                      const isOffDay = !worksOn(emp, d.weekday);
+                      const status = resolveCell(emp.id, d.date, isOffDay);
                       const meta = status ? STATUS_META[status] : null;
                       const isDirty = dirty.has(cellKey(emp.id, d.date));
                       return (
                         <td
                           key={d.date}
-                          className={`p-0.5 border-r border-[var(--border-subtle)] text-center ${d.isWeekend ? 'bg-[var(--bg-sunken)]' : ''}`}
+                          className={`p-0.5 border-r border-[var(--border-subtle)] text-center ${isOffDay ? 'bg-[var(--bg-sunken)]' : ''}`}
                         >
                           <Popover>
                             <PopoverTrigger asChild>

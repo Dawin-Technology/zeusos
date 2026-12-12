@@ -66,13 +66,55 @@ export function MonthlyPayrollRunDetailPage() {
 
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
   const [rechargeOpen, setRechargeOpen] = useState(false);
 
-  const wrap = async (key: string, fn: () => Promise<unknown>) => {
+  // What each bulk action requires of a sub-batch, for the "nothing was
+  // eligible" message — a silent no-op here reads as "the run never
+  // refreshes its employees", so say exactly why nothing happened.
+  const ELIGIBILITY_HINTS: Record<string, string> = {
+    calc: 'Only sub-batches still in "draft" are calculated. To re-resolve employees on an already-calculated sub-batch, open it and use Regenerate (past, reconciled periods should stay untouched).',
+    submit: 'Only sub-batches in "calculated" can be submitted for review.',
+    'approve-hr': 'Only sub-batches in "HR review" can be HR-approved.',
+    'approve-finance': 'Only sub-batches in "Finance review" can be Finance-approved.',
+    'approve-ceo': 'Only sub-batches in "CEO review" can be CEO-approved.',
+    pay: 'Only sub-batches in "approved" can be marked paid.',
+    cancel: 'Paid, cancelled or reversed sub-batches cannot be cancelled.',
+  };
+
+  const ACTION_VERBS: Record<string, string> = {
+    calc: 'Calculated',
+    submit: 'Submitted',
+    'approve-hr': 'Approved',
+    'approve-finance': 'Approved',
+    'approve-ceo': 'Approved',
+    pay: 'Marked paid',
+    cancel: 'Cancelled',
+  };
+
+  const wrap = async (key: string, fn: () => Promise<{ attempted: number; succeeded: number; failed: Array<{ subsidiaryName: string; error: string }> } | undefined>) => {
     setBusy(key);
     setActionError(null);
+    setActionNotice(null);
     try {
-      await fn();
+      const result = await fn();
+      if (!result) return;
+      if (result.attempted === 0) {
+        setActionNotice({
+          tone: 'warning',
+          text: `No sub-batches were eligible — nothing changed. ${ELIGIBILITY_HINTS[key] ?? ''}`,
+        });
+      } else if (result.failed.length > 0) {
+        setActionError(
+          `${ACTION_VERBS[key] ?? 'Processed'} ${result.succeeded} of ${result.attempted} sub-batches. Failed: ` +
+          result.failed.map(f => `${f.subsidiaryName} (${f.error})`).join('; ')
+        );
+      } else {
+        setActionNotice({
+          tone: 'success',
+          text: `${ACTION_VERBS[key] ?? 'Processed'} ${result.succeeded} sub-batch${result.succeeded === 1 ? '' : 'es'}.`,
+        });
+      }
     } catch (e) {
       setActionError(e instanceof Error ? e.message : 'Action failed');
     } finally {
@@ -272,6 +314,17 @@ export function MonthlyPayrollRunDetailPage() {
       {actionError && (
         <div className="text-sm text-[var(--rag-red)] bg-[var(--rag-red-soft)] border border-[var(--rag-red)] rounded-md p-3">
           {actionError}
+        </div>
+      )}
+      {actionNotice && (
+        <div
+          className={
+            actionNotice.tone === 'success'
+              ? 'text-sm text-green-700 bg-green-50 border border-green-200 rounded-md p-3'
+              : 'text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-3'
+          }
+        >
+          {actionNotice.text}
         </div>
       )}
 

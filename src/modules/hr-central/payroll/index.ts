@@ -7,6 +7,7 @@
 
 // Constants
 export * from './constants/uganda-tax-constants';
+export * from './constants/payable-statuses';
 
 // Types
 export * from './types/payroll.types';
@@ -146,7 +147,9 @@ export {
   getBatchForPeriod,
   listBatches,
   getBatchPayrolls,
-  getBatchStatistics
+  getBatchStatistics,
+  lockBatchPeriod,
+  unlockBatchPeriod
 } from './services/payroll-batch.service';
 
 // Payslip Generator Service
@@ -175,3 +178,31 @@ export {
 // UI Components
 export { PayrollBatchList } from './components/PayrollBatchList';
 export { PayrollBatchDetail } from './components/PayrollBatchDetail';
+export { PayMovementPanel } from './components/PayMovementPanel';
+
+// Salary revisions + arrears
+export {
+  createSalaryRevision,
+  getSalaryRevision,
+  listSalaryRevisions,
+  getRevisionsForPeriod,
+  markRevisionApplied,
+  cancelSalaryRevision,
+  previewArrears,
+} from './services/salary-revision.service';
+export { computeArrears, arrearsEarningsDescriptions } from './utils/arrears';
+export type {
+  ArrearsComputation,
+  ArrearsPeriod,
+  ArrearsGap,
+  ArrearsSkipped,
+  ComputeArrearsInput,
+} from './utils/arrears';
+export { SalaryRevisionPanel } from './components/SalaryRevisionPanel';
+export { SalaryRevisionDialog } from './components/SalaryRevisionDialog';
+export {
+  decomposePayroll,
+  buildMovementSeries,
+  findRateChanges,
+} from './utils/payMovement';
+export type { PayComponents, PayMovement, MovementDriver } from './utils/payMovement';

@@ -6,11 +6,9 @@
  * tax breakdowns, earnings, deductions, and related entities.
  */
 
-import { 
-  PaymentFrequency, 
-  AllowanceType, 
-  PAYEBandId, 
-  LSTBandId,
+import {
+  PaymentFrequency,
+  AllowanceType,
   PayrollStatus,
   DeductionCategory
 } from '../constants/uganda-tax-constants';
@@ -24,7 +22,8 @@ import {
  */
 export interface EarningsItem {
   id: string;
-  type: 'basic_salary' | 'allowance' | 'overtime' | 'bonus' | 'commission' | 'arrears' | 'other';
+  type: 'basic_salary' | 'allowance' | 'overtime' | 'bonus' | 'commission' | 'arrears'
+      | 'leave_encashment' | 'other';
   category: AllowanceType | 'basic';
   description: string;
   amount: number;
@@ -130,7 +129,7 @@ export interface LoanRecovery {
 export interface PAYEBreakdown {
   grossTaxableIncome: number;
   taxableBands: Array<{
-    bandId: PAYEBandId;
+    bandId: string;
     bandLabel: string;
     incomeInBand: number;
     rate: number;
@@ -165,7 +164,7 @@ export interface NSSFBreakdown {
  */
 export interface LSTBreakdown {
   projectedAnnualIncome: number;
-  applicableBand: LSTBandId;
+  applicableBand: string;
   bandLabel: string;
   annualLST: number;
   monthlyLST: number;
@@ -205,11 +204,33 @@ export interface SalaryRevision {
   newAllowances: Array<{ type: AllowanceType; amount: number }>;
   retroactiveMonths: number;
   retroactiveAmount: number;
+  /**
+   * Per-period breakdown behind `retroactiveAmount`, computed once when the
+   * revision is created and then frozen.
+   *
+   * Stored rather than recomputed at payslip time so the arrears a payslip
+   * settles cannot drift if the underlying historical payslips are later
+   * touched — the same reasoning that puts a salary snapshot on
+   * EmployeePayroll. It also lets the payslip carry one line per period
+   * instead of an unexplained lump.
+   */
+  arrearsPeriods?: Array<{
+    period: string;
+    amount: number;
+  }>;
+  /**
+   * Periods inside the retroactive window that had no payslip to compute
+   * from — typically an effective date predating the system. Recorded so
+   * the gap is visible and can be settled manually, never silently ignored.
+   */
+  arrearsGaps?: string[];
   reason: string;
   approvedBy: string;
   approvedAt: Date;
   appliedToPayrollPeriod?: string;
+  appliedToPayrollId?: string;
   status: 'pending' | 'applied' | 'cancelled';
+  cancelledReason?: string;
   createdAt: Date;
   updatedAt?: Date;
 }
@@ -355,7 +376,13 @@ export interface EmployeePayroll {
   paymentMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque';
   bankDetails?: {
     bankName: string;
+    // Bank code and branch code are what a payout provider (Xente) keys a
+    // bank transfer on — the human-readable bankName is not enough. They are
+    // snapshotted here so a disbursement built from this payslip carries the
+    // routing it needs even if the employee's account record changes later.
+    bankCode?: string;
     branchName?: string;
+    branchCode?: string;
     accountNumber: string;
     accountName: string;
     swiftCode?: string;
@@ -395,7 +422,20 @@ export interface EmployeePayroll {
   
   // Status
   status: 'draft' | 'calculated' | 'reviewed' | 'approved' | 'paid' | 'reversed';
-  
+
+  /** Set when this payslip has been fanned out into the finance disbursement
+   *  queue (companies/{subsidiaryId}/expenditure_queue). Its presence is the
+   *  idempotency guard — a payslip already carrying one is not re-queued. */
+  expenditureQueueId?: string;
+
+  /**
+   * Present only on a LAST payslip. Records what the exit settled: leave
+   * encashed, balances accelerated, and anything that could not be
+   * settled. Kept on the payslip (not just the employee) because it is
+   * the evidence for a payment that will be questioned later.
+   */
+  finalSettlement?: PayrollFinalSettlement;
+
   // Adjustments & notes
   adjustments?: PayrollAdjustment[];
   notes?: string;
@@ -589,6 +629,42 @@ export interface TaxRemittanceSummary {
     reference?: string;
     status: 'pending' | 'submitted' | 'paid';
   };
+}
+
+/**
+ * Final-settlement record stamped onto a leaver's last payslip.
+ *
+ * `warnings` is the part that earns its place: a payslip missing leave
+ * encashment looks identical to one where none was owed, and a residual
+ * advance looks identical to a repaid one. Both are written down here.
+ */
+export interface PayrollFinalSettlement {
+  /** Last working day this settlement closes out (ISO date). */
+  lastWorkingDate?: string;
+  leaveEncashment: {
+    days: number;
+    dailyRate: number;
+    amount: number;
+    scheduledWorkingDays: number;
+    source: 'manual' | 'balance' | 'unavailable';
+    basis: string;
+  };
+  recoveries: {
+    lines: Array<{
+      id: string;
+      type: 'advance' | 'loan' | 'other';
+      description: string;
+      balanceRemaining: number;
+      instalment: number;
+      recovered: number;
+      residual: number;
+    }>;
+    totalOutstanding: number;
+    totalRecovered: number;
+    totalResidual: number;
+    capped: boolean;
+  };
+  warnings: string[];
 }
 
 /**

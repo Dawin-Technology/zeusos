@@ -22,6 +22,29 @@ import {
 } from '../types/payroll.types';
 
 // ============================================================================
+// Configurable band shapes
+// ============================================================================
+// The statutory constants (UGANDA_PAYE_BANDS / LST_BANDS) satisfy these, and
+// so does a Finance-edited schedule loaded from `payrollTaxConfig` (open-ended
+// top band carried as `Infinity` at runtime). Calculators accept either.
+
+export interface PayeBandLike {
+  id: string;
+  label: string;
+  minAmount: number;
+  maxAmount: number; // Infinity for the open-ended top band
+  rate: number;      // 0..1
+}
+
+export interface LstBandLike {
+  id: string;
+  label: string;
+  minAnnualIncome: number;
+  maxAnnualIncome: number; // Infinity for the open-ended top band
+  annualTax: number;
+}
+
+// ============================================================================
 // PAYE Calculations
 // ============================================================================
 
@@ -32,13 +55,19 @@ import {
  * @param monthlyTaxableIncome - Total taxable income for the month
  * @returns PAYEBreakdown with band-by-band calculation
  */
-export function calculatePAYE(monthlyTaxableIncome: number): PAYEBreakdown {
+export function calculatePAYE(
+  monthlyTaxableIncome: number,
+  bands: readonly PayeBandLike[] = UGANDA_PAYE_BANDS,
+): PAYEBreakdown {
+  // Defensive: an empty/invalid override must never silently zero everyone's
+  // PAYE — fall back to the statutory constants.
+  const activeBands = Array.isArray(bands) && bands.length > 0 ? bands : UGANDA_PAYE_BANDS;
   const taxableBands: PAYEBreakdown['taxableBands'] = [];
   let remainingIncome = Math.max(0, monthlyTaxableIncome);
   let totalPAYE = 0;
   let previousMax = 0;
 
-  for (const band of UGANDA_PAYE_BANDS) {
+  for (const band of activeBands) {
     if (remainingIncome <= 0) break;
 
     // Calculate the width of this band
@@ -182,51 +211,67 @@ export function calculateNSSF(
 // ============================================================================
 
 /**
- * Calculate Local Service Tax (LST)
- * Based on projected annual income
- * 
- * @param monthlyGross - Current month's gross pay
- * @param yearToDateGross - Gross earnings so far this fiscal year
- * @param yearToDateLSTPaid - LST already paid this fiscal year
- * @param remainingMonthsInYear - Months remaining in fiscal year
- * @returns LSTBreakdown with monthly amount
+ * Calculate Local Service Tax (LST).
+ *
+ * LST is an ANNUAL tax: the band is picked from the employee's annual
+ * income, then the band's flat annual amount is spread evenly across the
+ * year — `annualLST / lstInstallmentsPerYear` (12 = even monthly spread)
+ * — and the SAME amount is charged on every payslip.
+ *
+ * This deliberately does NOT front-load by dividing the remaining annual
+ * amount over the remaining fiscal months: that produced inflated
+ * per-period deductions whenever LST started mid-fiscal-year (e.g. annual
+ * ÷ 6 instead of annual ÷ 12), which is the inaccuracy Finance flagged.
+ *
+ * The band is taken from a STABLE annualised gross (`monthlyGross × 12`).
+ * Callers should pass the employee's recurring monthly gross (basic +
+ * recurring allowances, excluding overtime / bonus / commission) so a
+ * one-off spike month doesn't bump the band — see payroll-calculator.
+ *
+ * @param monthlyGross  Stable recurring monthly gross used to band the employee
+ * @param opts.bands    Override LST bands (defaults to the statutory constants)
+ * @param opts.installmentsPerYear  How many payslips the band is spread over (default 12)
+ * @returns LSTBreakdown with the flat monthly amount
  */
 export function calculateLST(
   monthlyGross: number,
-  yearToDateGross: number = 0,
-  yearToDateLSTPaid: number = 0,
-  remainingMonthsInYear: number = 12
+  opts?: { bands?: readonly LstBandLike[]; installmentsPerYear?: number },
 ): LSTBreakdown {
-  // Project annual income based on current earnings
-  const projectedAnnualIncome = yearToDateGross + (monthlyGross * remainingMonthsInYear);
-  
+  // Defensive: an empty/invalid override must never silently zero LST — fall
+  // back to the statutory constants.
+  const bands = Array.isArray(opts?.bands) && opts!.bands!.length > 0 ? opts!.bands! : LST_BANDS;
+  const installments = opts?.installmentsPerYear && opts.installmentsPerYear > 0
+    ? opts.installmentsPerYear
+    : (PAYROLL_CONFIG.lstInstallmentsPerYear || 12);
+
+  // Band off a stable annualised income, not a single volatile month
+  // projected over the rest of the year.
+  const annualIncome = roundCurrency(Math.max(0, monthlyGross) * 12);
+
   // Find applicable LST band
-  let applicableBand: typeof LST_BANDS[number] = LST_BANDS[0];
-  for (const band of LST_BANDS) {
-    if (projectedAnnualIncome >= band.minAnnualIncome && 
-        (band.maxAnnualIncome === Infinity || projectedAnnualIncome <= band.maxAnnualIncome)) {
+  let applicableBand: LstBandLike = bands[0];
+  for (const band of bands) {
+    if (annualIncome >= band.minAnnualIncome &&
+        (band.maxAnnualIncome === Infinity || annualIncome <= band.maxAnnualIncome)) {
       applicableBand = band;
       break;
     }
   }
 
   const annualLST = applicableBand.annualTax;
-  const remainingLST = Math.max(0, annualLST - yearToDateLSTPaid);
-  
-  // Calculate monthly LST
-  // If remaining months is 0 or less, pay all remaining in current month
-  const monthlyLST = remainingMonthsInYear > 0 
-    ? roundCurrency(remainingLST / remainingMonthsInYear)
-    : remainingLST;
+
+  // Even spread: the same flat amount every payslip. Over a full year of
+  // payslips this sums back to the annual band.
+  const monthlyLST = roundCurrency(annualLST / installments);
 
   return {
-    projectedAnnualIncome: roundCurrency(projectedAnnualIncome),
+    projectedAnnualIncome: annualIncome,
     applicableBand: applicableBand.id,
     bandLabel: applicableBand.label,
     annualLST,
     monthlyLST,
-    yearToDatePaid: yearToDateLSTPaid,
-    remainingForYear: remainingLST
+    yearToDatePaid: 0,
+    remainingForYear: annualLST
   };
 }
 
