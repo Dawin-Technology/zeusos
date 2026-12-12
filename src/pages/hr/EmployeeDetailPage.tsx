@@ -65,6 +65,7 @@ import type { EmploymentStatus } from '@/modules/hr-central/types/employee.types
 import { isTerminalEmploymentStatus } from '@/modules/hr-central/config/employee.constants';
 import { departmentLabel } from '@/shared/constants/departments';
 import { useAuth } from '@/integration/store';
+import { PayeePaymentMethodsPanel } from '@/modules/hr-central/payroll/components/PayeePaymentMethodsPanel';
 import { PayMovementPanel } from '@/modules/hr-central/payroll/components/PayMovementPanel';
 import { SalaryRevisionPanel } from '@/modules/hr-central/payroll/components/SalaryRevisionPanel';
 import { useCurrentDawinUser, createUser, getUserByUid } from '@/core/settings';
@@ -694,6 +695,8 @@ export function EmployeeDetailPage() {
           )}
 
           <PayMovementPanel employeeId={employee.id} />
+
+          <PayeePaymentMethodsPanel employeeId={employee.id} currentUserId={authUserId} canManage={canManageStanding} />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <Card>

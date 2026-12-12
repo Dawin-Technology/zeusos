@@ -1812,6 +1812,15 @@ service cloud.firestore {
     match /salaryRevisions/{revisionId} {
       allow read, create, update: if canRunPayroll();
     }
+    // Where a staff member may be paid: added by one person, verified by
+    // another. Statutory remittances paid over. Both are written by the
+    // payroll-finance callables only, so who did what is the server's word.
+    match /payeePaymentMethods/{methodId} {
+      allow read: if canRunPayroll();
+    }
+    match /payrollRemittances/{remittanceId} {
+      allow read: if canRunPayroll();
+    }
 
     // Overtime records pulled into the calculator (separate from the
     // user-facing `overtime` collection above).

@@ -376,7 +376,7 @@ export interface EmployeePayroll {
   paymentMethod: 'bank_transfer' | 'mobile_money' | 'cash' | 'cheque';
   bankDetails?: {
     bankName: string;
-    // Bank code and branch code are what a payout provider (Xente) keys a
+    // Bank code and branch code are what a payout provider keys a
     // bank transfer on — the human-readable bankName is not enough. They are
     // snapshotted here so a disbursement built from this payslip carries the
     // routing it needs even if the employee's account record changes later.
