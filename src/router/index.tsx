@@ -79,6 +79,7 @@ const MCPPairingPage = lazyWithRetry(() => import('@/pages/mcp/MCPPairingPage'))
 // Pricing surface gated by the shared ParentOrgGuard (3.D unified the
 // authority signature with Account-Management + Billing).
 // ──────────────────────────────────────────────────────────────────────────
+import { ModuleLanding } from '@/shared/navigation/ModuleLanding';
 import { ParentOrgGuard } from '@/router/guards/ParentOrgGuard';
 import { BrandAccessGuard } from '@/router/guards/BrandAccessGuard';
 const RateCardsPage      = lazyWithRetry(() => import('@/modules/pricing/pages/RateCardsPage'));
@@ -518,7 +519,7 @@ export const router = createBrowserRouter([
           </PageWrapper>
         ),
         children: [
-          { index: true,                              element: <Navigate to="client-invoices" replace /> },
+          { index: true,                              element: <ModuleLanding moduleKey="/billing" fallback="/billing/client-invoices" /> },
           { path: 'client-invoices',                  element: <ClientInvoicesPage /> },
           { path: 'client-invoices/:invoiceId',       element: <ClientInvoiceDetailPage /> },
           { path: 'intercompany',                     element: <InterCompanyInvoicesPage /> },
@@ -543,7 +544,7 @@ export const router = createBrowserRouter([
         path: 'market-intel',
         element: <PageWrapper><MarketIntelLayout /></PageWrapper>,
         children: [
-          { index: true,            element: <Navigate to="competitors" replace /> },
+          { index: true,            element: <ModuleLanding moduleKey="/market-intel" fallback="/market-intel/competitors" /> },
           { path: 'competitors',    element: <MarketCompetitorListPage /> },
           { path: 'news',           element: <MarketNewsFeedPage /> },
           { path: 'market',         element: <MarketAnalysisPage /> },
