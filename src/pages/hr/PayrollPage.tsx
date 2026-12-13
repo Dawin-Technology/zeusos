@@ -84,6 +84,7 @@ import AttendanceTab from '@/modules/hr-central/payroll/components/AttendanceTab
 import AdvancesTab from '@/modules/hr-central/payroll/components/AdvancesTab';
 import OvertimeTab from '@/modules/hr-central/payroll/components/OvertimeTab';
 import DeductionsTab from '@/modules/hr-central/payroll/components/DeductionsTab';
+import { ConsultantFeesCard } from '@/modules/hr-central/payroll/components/ConsultantFeesCard';
 import TaxSchedulesTab from '@/modules/hr-central/payroll/components/TaxSchedulesTab';
 import { useAdvances, useOvertime } from '@/modules/hr-central/payroll/hooks/usePayrollRecords';
 import { 
@@ -155,6 +156,12 @@ export function PayrollPage() {
   // Consultants are on the register but off payroll: their fees are a
   // payable with withholding (finance hand-off), never a payslip.
   const employees = useMemo(() => roster.filter(isOnPayroll), [roster]);
+  const consultants = useMemo(
+    () => roster
+      .filter((e) => !isOnPayroll(e) && (!currentSubsidiary?.id || String(e.subsidiaryId) === String(currentSubsidiary.id)))
+      .map((e) => ({ id: e.id, fullName: e.fullName, title: e.title, monthlyFee: Number(e.customFields?.basicSalary) || 0 })),
+    [roster, currentSubsidiary?.id],
+  );
 
   // Selected period — defaults to the current month, but users can step
   // back to view past months and (if no batch exists yet) generate one.
@@ -737,6 +744,13 @@ export function PayrollPage() {
           </div>
         ))}
       </div>
+
+      <ConsultantFeesCard
+        consultants={consultants}
+        subsidiaryId={currentSubsidiary?.id}
+        period={currentPeriod}
+        formatCurrency={formatCurrency}
+      />
 
       {/* Employee Payroll Table */}
       <Card>

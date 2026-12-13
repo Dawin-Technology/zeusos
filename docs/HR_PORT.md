@@ -3,7 +3,7 @@
 ZeusOS forked DawinOS at `80364790`; DawinOS HR kept moving. This page records
 what was brought across, how it was reshaped for Zeus Group, and what was left.
 The port is a stack of three PRs: PR 1 people and leave, PR 2 the payroll
-engine, PR 3 payroll to finance (planned below).
+engine, PR 3 payroll to finance.
 
 ## The model after PR 1
 
@@ -141,11 +141,68 @@ follow-up.
 **Not in PR 2:** payroll PDF report formats (ZeusOS has no report-format
 settings; the built-in look applies), QuickBooks payroll journals.
 
-## Planned
+## PR 3: payroll to finance
 
-**PR 3, payroll to finance:** disbursement of net pay to the finance
-expenditure queue, statutory remittances, consultant fees with withholding,
-batch PDF. Needs the finance payee payment methods, ported with it.
+What leaves payroll for finance. ZeusOS has no payout provider and no
+pay-gate, so this was written for ZeusOS around the same model rather than
+merged from DawinOS: the server writes, finance approves and pays.
+
+**Payee payment methods.** `payeePaymentMethods/{id}` is one bank account or
+mobile-money wallet a staff member may be paid to. It is added by one person,
+verified by a different one (who notes what was checked: a document seen, or
+a call), and retired with a reason; never deleted. One default per person.
+The document id is a digest, so an account or wallet number never appears in
+an id, a link or an event. Panel on the employee's Payroll tab, which shows
+only the last four characters.
+
+**Sending a batch to finance.** "Send to Finance" on an approved batch
+creates one `pending` payable per payslip in
+`companies/{companyId}/expenditure_queue` (id `salary-<payslipId>`), for the
+net pay, pointing at the person's default verified method when it is on the
+payslip's channel and otherwise carrying the payslip's own details marked
+`destinationVerified: false`. The payslip gets `expenditureQueueId`; the batch
+moves to `processing_payment`. Sending twice creates nothing twice. A person
+split across companies is paid once, by their own company's batch; a zero net
+pay raises nothing. "Refresh payment status" reads what finance has marked
+paid and, once every payable is, marks the batch and payslips paid and fires
+the loan and advance recoveries. The manual "Process Payment" path remains.
+
+**Consultant fees.** A consultant is on the register but off payroll. "Raise
+fees" on the Payroll page creates one payable per consultant per month (id
+`consultant-fee-<employeeId>-<YYYY-MM>`), gross fee with 6% withholding and
+the net payable recorded. Safe to repeat. A fee in another currency is
+skipped with a reason.
+
+**Remittances.** `payrollRemittances/{company__period__tax}`: PAYE, NSSF or
+LST paid over, with amount, date and reference. One per company, month and
+tax; it cannot be edited from the app.
+
+**Batch PDF.** "Export PDF" on a batch: summary, statutory breakdown and the
+per-employee table.
+
+| Callable (europe-west1, parent-org) | Actions | Outbox event |
+|---|---|---|
+| `payeePaymentMethodAction` | `add` / `verify` / `retire` / `setDefault` | `PayeePaymentMethodChanged` (aggregate `Employee`) |
+| `payrollFinanceAction` | `queueDisbursements` | `PayrollDisbursementQueued` (aggregate `PayrollBatch`) |
+| | `generateConsultantFees` | `ConsultantFeeRaised` (aggregate `Employee`) |
+| | `recordRemittance` | `PayrollRemittanceRecorded` (aggregate `PayrollRemittance`) |
+
+No event carries an amount, an account number or a wallet number. Pure
+planners are in `functions/src/hr-central/lib/payeeMethodPolicy.js` and
+`lib/payrollFinancePlan.js`; the client vocabulary
+(`payroll/utils/payeeMethods.ts`) is lockstep-tested against them.
+
+**Rules.** `payeePaymentMethods` and `payrollRemittances` are read by
+`canRunPayroll()` and written by nobody: the callables are the only writers.
+
+**Limits and follow-ups.**
+- Supplier payment methods are not ported: staff only.
+- No name enquiry with the network: verification is a person's check.
+- The finance queue itself is unchanged: its rules still let any signed-in
+  person create or edit an item, and it has no approval step that refuses the
+  person who prepared the batch. Tightening the queue is finance work.
+- The reconcile step is a client write under the payroll rules.
+- Not ported: QuickBooks journals for payroll and remittances.
 
 ## Decisions (confirmed by the owner, 2026-12-12)
 
