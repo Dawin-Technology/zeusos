@@ -1698,90 +1698,68 @@ service cloud.firestore {
       allow read, write: if isAuthenticated();
     }
     
-    // Employees (root-level collection for HR Central module)
+    // Employees (HR Central, docs/HR_PORT.md). HR is a parent-org shared
+    // service: parent-org staff create and edit a record; everyone signed in
+    // reads the roster. A person's standing (status, service history, why
+    // they left) moves only through the `employeeLifecycleAction` callable,
+    // so no client write may touch those keys, lockstep with
+    // PROTECTED_EMPLOYEE_FIELDS in functions/src/hr-central/lib/employeeLifecyclePlan.js.
     match /employees/{employeeId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated(); // TODO: Restrict to isHR() after roles are configured
-      // A person's public website profile (and the server's stamp of where it
-      // stands) is consent-bearing: only parent-org staff change it.
-      allow update: if isAuthenticated()
-        && (isParentOrgPrincipal()
-            || (resource != null
-                && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['websiteProfile', 'websiteState'])));
+      allow create: if isParentOrgPrincipal();
+      allow update: if isParentOrgPrincipal()
+        && resource != null
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['employmentStatus', 'employmentPeriods', 'terminationReason', 'terminationNotes']);
       allow delete: if isAdmin();
-      
-      // Audit subcollection
-      match /audit/{auditId} {
-        allow read: if isAuthenticated();
-        allow create: if isAuthenticated();
-        allow update, delete: if false;
-      }
-    }
-    
-    // `match /hr/employees/{employeeId}` (DawinOS legacy nested path) removed:
-    // three segments name a collection, so it could never match a document.
-    // It made room for the Website CMS blocks (check-rules-complexity).
 
-    // Employment Contracts
-    match /hr/contracts/{contractId} {
-      allow read: if isAuthenticated() && (
-        isAdmin() || isHR() || resource.data.employeeId == request.auth.uid
-      );
-      allow create, update: if isHR();
-      allow delete: if isAdmin();
-    }
-    
-    // Payroll Batches - Highly restricted, never delete
-    match /hr/payroll_batches/{batchId} {
-      allow read: if isHR() || isFinance() || isAdmin();
-      allow create, update: if isHR();
-      allow delete: if false;
-      
-      match /items/{itemId} {
-        allow read: if isHR() || isFinance() || 
-          resource.data.employeeId == request.auth.uid;
-        allow create, update: if isHR();
-        allow delete: if false;
+      // Audit trail: appended, never changed.
+      match /audit/{auditId} {
+        allow read: if isParentOrgPrincipal();
+        allow create: if isParentOrgPrincipal();
       }
     }
-    
-    // Leave Requests
-    match /hr/leave_requests/{requestId} {
-      allow read: if isAuthenticated() && (
-        isAdmin() || isHR() || resource.data.employeeId == request.auth.uid
-      );
-      allow create: if isAuthenticated() && 
-        request.resource.data.employeeId == request.auth.uid &&
-        hasRequiredFields(request.resource.data, ['employeeId', 'leaveType', 'startDate', 'endDate']);
-      allow update: if isHR();
+
+    // The DawinOS `match /hr/<name>/{id}` blocks (contracts, payroll_batches,
+    // leave_requests, performance, departments, role_profiles) are removed:
+    // three segments name a collection, so they could never match a document.
+
+    // Leave (docs/HR_PORT.md). HR's until staff self-service exists: a
+    // request, a balance and an approval are written by parent-org staff;
+    // policies and public holidays are readable by anyone signed in.
+    match /leave_requests/{requestId} {
+      allow read, create, update: if isParentOrgPrincipal();
       allow delete: if isAdmin();
     }
-    
-    // Performance Reviews
-    match /hr/performance/{reviewId} {
-      allow read: if isAuthenticated() && (
-        isAdmin() || isHR() ||
-        resource.data.employeeId == request.auth.uid ||
-        resource.data.reviewerId == request.auth.uid
-      );
-      allow create: if isHR();
-      allow update: if isHR() || resource.data.reviewerId == request.auth.uid;
+    match /leave_balances/{balanceId} {
+      allow read, create, update: if isParentOrgPrincipal();
       allow delete: if isAdmin();
     }
-    
-    // Departments & Role Profiles
-    match /hr/departments/{deptId} {
+    match /leave_balance_history/{historyId} {
+      allow read, create: if isParentOrgPrincipal();
+    }
+    match /leave_policies/{policyId} {
       allow read: if isAuthenticated();
-      allow create, update: if isHR() || isAdmin();
+      allow create, update: if isParentOrgPrincipal();
       allow delete: if isAdmin();
     }
-    
-    match /hr/role_profiles/{profileId} {
+    match /leave_approvals/{approvalId} {
+      allow read, create, update: if isParentOrgPrincipal();
+      allow delete: if isAdmin();
+    }
+    match /leave_delegation/{delegationId} {
+      allow read, create, update: if isParentOrgPrincipal();
+      allow delete: if isAdmin();
+    }
+    match /team_calendar/{entryId} {
+      allow read, write: if isParentOrgPrincipal();
+    }
+    match /public_holidays/{holidayId} {
       allow read: if isAuthenticated();
-      allow create, update: if isHR() || isAdmin();
+      allow create, update: if isParentOrgPrincipal();
       allow delete: if isAdmin();
     }
-    
+
     // ----------------------------------------
     // Payroll Records (Attendance, Advances, Overtime)
     // ----------------------------------------

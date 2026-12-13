@@ -49,7 +49,11 @@ import {
   EMPLOYMENT_TYPE_LABELS,
   MARITAL_STATUS_LABELS,
 } from '../../config/employee.constants';
-import { useEmployee, useEmployeeActions, useEmployeeList } from '../../hooks/useEmployee';
+import { useEmployee, useEmployeeActions, useAllEmployees } from '../../hooks/useEmployee';
+import { EMPLOYEE_COMPANY_OPTIONS, employeeCompanyLabel, DEPARTMENT_OPTIONS, departmentLabel } from '../../config/employee.constants';
+import { joiningDateProblem } from '../../utils/joiningDate';
+import { currentStaffOptions } from '../../utils/staffStanding';
+import { FUNCTIONAL_CURRENCY } from '@/shared/constants/functionalCurrency';
 
 const HR_COLOR = '#2196F3';
 
@@ -120,7 +124,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
     transportAllowance: '',
     lunchAllowance: '',
     otherAllowances: '',
-    currency: 'UGX',
+    currency: FUNCTIONAL_CURRENCY,
   });
   
   // Net-to-Gross calculator state
@@ -241,13 +245,15 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
   const { createEmployee, updateEmployee, loading: actionLoading, error: actionError } = useEmployeeActions('system');
 
   // Get all employees for "Reports To" dropdown
-  const { employees: allEmployees } = useEmployeeList();
-  
-  // Filter out current employee (can't report to self) and get active employees
-  const reportingOptions = (allEmployees || []).filter(emp => 
-    emp.id !== employeeId && 
-    (emp.employmentStatus === 'active' || emp.employmentStatus === 'probation')
-  ).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  // The whole roster: a paged list dropped managers past the first page.
+  const { employees: allEmployees } = useAllEmployees();
+  const [overtimeEligible, setOvertimeEligible] = useState(false);
+
+  // Current staff, plus a former employee who is ALREADY the saved manager,
+  // so editing a record never silently blanks the field.
+  const reportingOptions = currentStaffOptions(allEmployees || [], [employee?.position?.reportingTo])
+    .filter(emp => emp.id !== employeeId)
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
 
   // Populate form with existing data in edit mode
   useEffect(() => {
@@ -273,6 +279,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
         employmentType: employee.employmentType,
         joiningDate: safeToDateString(employee.employmentDates?.joiningDate),
       });
+      setOvertimeEligible(employee.workSchedule?.overtimeEligible === true);
       // Set phone number from employee data
       if (employee.phoneNumbers && employee.phoneNumbers.length > 0) {
         setPhoneNumber(employee.phoneNumbers[0].number || '');
@@ -288,7 +295,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
           transportAllowance: String(employee.customFields.transportAllowance || ''),
           lunchAllowance: String(employee.customFields.lunchAllowance || ''),
           otherAllowances: String(employee.customFields.otherAllowances || ''),
-          currency: employee.customFields.currency || 'UGX',
+          currency: employee.customFields.currency || FUNCTIONAL_CURRENCY,
         });
       }
     }
@@ -329,7 +336,8 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
       case 1: // Contact Details
         return !!(formData.email && phoneNumber);
       case 2: // Employment Details
-        return !!(formData.position?.title && formData.position?.departmentId && formData.employmentType);
+        return !!(formData.position?.title && formData.position?.departmentId && formData.employmentType)
+          && !joiningDateProblem(formData.joiningDate);
       case 3: // Documents - optional, always valid
         return true;
       default:
@@ -396,12 +404,14 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
         defaultDOB.setFullYear(defaultDOB.getFullYear() - 25);
         
         // Format dates as ISO datetime with Z suffix
-        const formatDateToISO = (dateStr: string | undefined): string => {
-          if (dateStr) {
-            return new Date(dateStr).toISOString();
-          }
-          return new Date().toISOString();
-        };
+        // A blank joining date is an error, never "today": it drives service
+        // length, leave accrual and probation dates.
+        const joiningProblem = joiningDateProblem(formData.joiningDate);
+        if (joiningProblem) {
+          setSubmitError(joiningProblem);
+          return;
+        }
+        const formatDateToISO = (dateStr: string | undefined): string => new Date(dateStr as string).toISOString();
 
         // Build complete input with defaults for optional fields
         // Note: Firestore doesn't accept undefined values, so we use empty strings or omit optional fields
@@ -433,6 +443,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
             reportingTo: formData.position?.reportingTo || undefined,
           },
           joiningDate: formatDateToISO(formData.joiningDate),
+          overtimeEligible,
           personalEmail: formData.personalEmail || undefined,
           maritalStatus: formData.maritalStatus || undefined,
           photoUrl: formData.photoUrl || undefined,
@@ -444,7 +455,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
             lunchAllowance,
             otherAllowances,
             grossSalary: basicSalary + housingAllowance + transportAllowance + lunchAllowance + otherAllowances,
-            currency: 'UGX',
+            currency: FUNCTIONAL_CURRENCY,
           },
         };
         
@@ -461,8 +472,14 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
         const lunchAllowance = parseInt(salaryData.lunchAllowance) || 0;
         const otherAllowances = parseInt(salaryData.otherAllowances) || 0;
         
+        const joiningProblem = joiningDateProblem(formData.joiningDate);
+        if (joiningProblem) {
+          setSubmitError(joiningProblem);
+          return;
+        }
         const updateData = {
           ...formData,
+          overtimeEligible,
           customFields: {
             basicSalary,
             housingAllowance,
@@ -470,7 +487,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
             lunchAllowance,
             otherAllowances,
             grossSalary: basicSalary + housingAllowance + transportAllowance + lunchAllowance + otherAllowances,
-            currency: 'UGX',
+            currency: FUNCTIONAL_CURRENCY,
           },
         };
         await updateEmployee(employeeId, updateData as any);
@@ -631,43 +648,20 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
               <div className="space-y-2">
                 <Label className="text-sm font-medium flex items-center gap-2">
                   <Building2 className="h-4 w-4 text-muted-foreground" />
-                  Subsidiary <span className="text-[var(--rag-red)]">*</span>
+                  Company <span className="text-[var(--rag-red)]">*</span>
                 </Label>
                 <Select value={formData.subsidiaryId || ''} onValueChange={handleSelectChange('subsidiaryId')}>
                   <SelectTrigger className="h-11">
                     <SelectValue placeholder="Select which company this employee belongs to" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="group">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-foreground" />
-                        Zeus Group (Shared Roles)
-                      </div>
-                    </SelectItem>
-                    <SelectItem value="finishes">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-[var(--rag-amber)]" />
-                        Zeus Group
-                      </div>
-                    </SelectItem>
-                    <SelectItem value="advisory">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-[var(--rag-blue)]" />
-                        Zeus Group
-                      </div>
-                    </SelectItem>
-                    <SelectItem value="technology">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-[var(--rag-blue)]" />
-                        Zeus Technology
-                      </div>
-                    </SelectItem>
-                    <SelectItem value="capital">
-                      <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 rounded-full bg-[var(--rag-green)]" />
-                        Zeus Capital
-                      </div>
-                    </SelectItem>
+                    {EMPLOYEE_COMPANY_OPTIONS.map((company) => (
+                      <SelectItem key={company.id} value={company.id}>{company.label}</SelectItem>
+                    ))}
+                    {/* A record saved before the canonical list keeps its value until it is changed. */}
+                    {formData.subsidiaryId && !EMPLOYEE_COMPANY_OPTIONS.some((c) => c.id === formData.subsidiaryId) && (
+                      <SelectItem value={formData.subsidiaryId}>{employeeCompanyLabel(formData.subsidiaryId)} (earlier record)</SelectItem>
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -777,7 +771,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
                     type="email"
                     value={formData.email || ''}
                     onChange={handleTextChange('email')}
-                    placeholder="name@dawin.ug"
+                    placeholder="name@zeusgroup.co.ug"
                     className="h-11"
                   />
                   <p className="text-xs text-muted-foreground">
@@ -859,18 +853,12 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
                       <SelectValue placeholder="Select department" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="executive">Executive</SelectItem>
-                      <SelectItem value="finance">Finance</SelectItem>
-                      <SelectItem value="hr">Human Resources</SelectItem>
-                      <SelectItem value="it">IT</SelectItem>
-                      <SelectItem value="operations">Operations</SelectItem>
-                      <SelectItem value="sales">Sales</SelectItem>
-                      <SelectItem value="marketing">Marketing</SelectItem>
-                      <SelectItem value="production">Production</SelectItem>
-                      <SelectItem value="design">Design</SelectItem>
-                      <SelectItem value="quality">Quality</SelectItem>
-                      <SelectItem value="logistics">Logistics</SelectItem>
-                      <SelectItem value="procurement">Procurement</SelectItem>
+                      {DEPARTMENT_OPTIONS.map((d) => (
+                        <SelectItem key={d.id} value={d.id}>{d.label}</SelectItem>
+                      ))}
+                      {formData.position?.departmentId && !DEPARTMENT_OPTIONS.some((d) => d.id === formData.position?.departmentId) && (
+                        <SelectItem value={formData.position.departmentId}>{departmentLabel(formData.position.departmentId)}</SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
                 </div>
@@ -937,7 +925,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
                 <div className="space-y-2">
                   <Label className="text-sm font-medium flex items-center gap-2">
                     <Calendar className="h-4 w-4 text-muted-foreground" />
-                    Joining Date
+                    Joining Date <span className="text-[var(--rag-red)]">*</span>
                   </Label>
                   <Input
                     type="date"
@@ -948,6 +936,22 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
                   <p className="text-xs text-muted-foreground">
                     The date the employee will start or started working
                   </p>
+                  {formData.joiningDate !== undefined && joiningDateProblem(formData.joiningDate) && (
+                    <p className="text-xs text-[var(--rag-red)]" role="alert">{joiningDateProblem(formData.joiningDate)}</p>
+                  )}
+                </div>
+
+                {/* Overtime */}
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium">Overtime</Label>
+                  <label className="flex items-center gap-2 text-sm h-11">
+                    <input
+                      type="checkbox"
+                      checked={overtimeEligible}
+                      onChange={(e) => setOvertimeEligible(e.target.checked)}
+                    />
+                    Overtime can be recorded and paid for this person
+                  </label>
                 </div>
               </div>
 
@@ -1336,7 +1340,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Department</span>
-                      <span className="font-medium capitalize">{formData.position?.departmentId}</span>
+                      <span className="font-medium">{departmentLabel(formData.position?.departmentId)}</span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Type</span>
@@ -1346,7 +1350,7 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Subsidiary</span>
-                      <Badge variant="outline" className="capitalize">{formData.subsidiaryId}</Badge>
+                      <Badge variant="outline">{employeeCompanyLabel(formData.subsidiaryId)}</Badge>
                     </div>
                   </div>
                 </div>

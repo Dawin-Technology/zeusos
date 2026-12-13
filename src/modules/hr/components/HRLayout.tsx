@@ -18,7 +18,7 @@ const HR_TABS: TabNavItem[] = [
   {
     id: 'performance',
     label: 'Performance',
-    path: '/hr/performance/reviews',
+    path: '/performance/reviews',
     icon: 'TrendingUp',
   },
   {

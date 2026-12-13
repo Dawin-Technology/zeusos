@@ -473,7 +473,7 @@ export const EmployeeList: React.FC<EmployeeListProps> = ({
                     />
                   </TableCell>
                   <TableCell>
-                    {format(employee.joiningDate.toDate(), 'dd MMM yyyy')}
+                    {employee.joiningDate ? format(employee.joiningDate.toDate(), 'dd MMM yyyy') : '—'}
                   </TableCell>
                   <TableCell align="right" onClick={(e: React.MouseEvent) => e.stopPropagation()}>
                     <IconButton

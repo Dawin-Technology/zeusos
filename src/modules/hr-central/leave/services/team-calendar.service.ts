@@ -9,12 +9,9 @@ import {
   collection,
   doc,
   getDocs,
-  setDoc,
-  deleteDoc,
   query,
   where,
-  Timestamp,
-  writeBatch,
+  Timestamp
 } from 'firebase/firestore';
 import { db } from '../../../../shared/services/firebase/firestore';
 import {
@@ -33,6 +30,8 @@ import {
   UGANDA_PUBLIC_HOLIDAYS_RECURRING,
 } from '../constants/leave.constants';
 import { formatDateString } from '../utils/leave.utils';
+import { setDoc, deleteDoc, writeBatch } from '@/shared/services/firebase/firestore-writes';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 // ============================================================================
 // Collection References
@@ -95,7 +94,7 @@ export async function deleteEntriesForRequest(requestId: string): Promise<void> 
     where('leaveRequestId', '==', requestId)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   const batch = writeBatch(db);
   
   snapshot.docs.forEach(docSnap => {
@@ -124,7 +123,7 @@ export async function getCalendarEntries(filter: TeamCalendarFilter): Promise<Te
     q = query(q, where('departmentId', '==', filter.departmentId));
   }
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   let entries = snapshot.docs.map(d => d.data() as TeamCalendarEntry);
   
   // Filter by status
@@ -176,7 +175,7 @@ export async function getTeamAvailability(
     where('departmentId', '==', departmentId),
     where('status', '==', 'active')
   );
-  const employeesSnapshot = await getDocs(employeesQuery);
+  const employeesSnapshot = await withTimeout(getDocs(employeesQuery), 'Load');
   const totalEmployees = employeesSnapshot.size;
   
   // Build availability data
@@ -274,7 +273,7 @@ export async function getPublicHolidays(
     where('year', '==', year)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => d.data() as PublicHoliday);
 }
 
@@ -356,7 +355,7 @@ export async function getEmployeeCalendar(
     where('date', '<=', endDate)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => d.data() as TeamCalendarEntry);
 }
 

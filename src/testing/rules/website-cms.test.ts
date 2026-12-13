@@ -92,7 +92,4 @@ describe('website profile on the employee record', () => {
     await assertFails(updateDoc(doc(db, 'employees', 'emp1'), { websiteState: 'live' }));
   });
 
-  test('a brand member still edits the rest of an employee record', async () => {
-    await assertSucceeds(updateDoc(doc(as(SUBSIDIARY_USER_UID), 'employees', 'emp1'), { preferredName: 'Addie' }));
-  });
 });

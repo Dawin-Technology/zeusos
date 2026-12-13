@@ -286,17 +286,77 @@ export interface EmploymentDates {
 }
 
 /**
+ * One continuous stint of employment.
+ *
+ * `EmploymentDates` holds ONE joining date and ONE exit date, so a person who
+ * leaves and returns would overwrite the record of the stint that ended, and
+ * with it the dates payroll uses to prorate the months that were worked and
+ * paid. Each stint is closed here when someone leaves; reinstatement opens a
+ * new one. Someone who has never left carries no array: a single open period
+ * is read from `employmentDates` (utils/employmentPeriods.ts).
+ *
+ * Written only by the `employeeLifecycleAction` callable.
+ */
+export interface EmploymentPeriod {
+  id: string;
+  /** First day of this stint (joining or return date). */
+  startDate: Timestamp;
+  /** Last day worked. Absent = the stint is still open. */
+  endDate?: Timestamp;
+  /** Administrative exit date, when it differs from the last working day. */
+  exitDate?: Timestamp;
+  /** The status this stint ended in. */
+  endStatus?: Extract<EmploymentStatus, 'terminated' | 'resigned' | 'retired'>;
+  endReason?: TerminationReason;
+  endNotes?: string;
+  /** Settlement for THIS stint: a returner can leave twice. */
+  finalSettlement?: EmploymentPeriodSettlement;
+  /** Set on the period that opens when someone is reinstated. */
+  reinstatement?: {
+    reinstatedAt: Timestamp;
+    reinstatedBy: string;
+    reason: string;
+    /** `continuous` bridges the break for tenure; `break_in_service` restarts the clock. */
+    serviceContinuity: ServiceContinuity;
+    previousStatus: EmploymentStatus;
+  };
+}
+
+export type ServiceContinuity = 'continuous' | 'break_in_service';
+
+/**
+ * What HR decided to settle when a stint ended. Inputs only: the money is
+ * worked out on the payslip from the salary then in force. `leaveDaysToEncash`
+ * is deliberately not defaulted: absent means "not decided", 0 means
+ * "confirmed none owed" (payroll/utils/finalSettlement.ts).
+ */
+export interface EmploymentPeriodSettlement {
+  leaveDaysToEncash?: number;
+  /** Recover every outstanding advance or loan in full on the last payslip. Defaults to true. */
+  recoverBalancesInFull?: boolean;
+  notes?: string;
+  enteredBy?: string;
+  enteredAt?: Timestamp;
+}
+
+export type WorkDay = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
+
+/**
  * Work schedule
  */
 export interface WorkSchedule {
   type: 'full_time' | 'part_time' | 'shift' | 'flexible';
-  workDays: ('monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday')[];
+  workDays: WorkDay[];
   startTime: string;       // HH:mm format
   endTime: string;         // HH:mm format
   breakDuration: number;   // Minutes
   weeklyHours: number;
   isRemoteEligible: boolean;
   remoteWorkDays?: number; // Days per week
+  /** Work days that count as half a day. */
+  halfDays?: WorkDay[];
+  /** Only flagged employees can have overtime recorded and paid. */
+  overtimeEligible?: boolean;
 }
 
 // ============================================
@@ -418,6 +478,8 @@ export interface EmployeeAuditEntry {
   newValue?: any;
   changedBy: string;
   changedAt: Timestamp;
+  /** When the change takes effect, as distinct from when it was typed in. */
+  effectiveDate?: Timestamp;
   reason?: string;
   ipAddress?: string;
 }
@@ -516,6 +578,8 @@ export interface Employee {
   employmentType: EmploymentType;
   position: EmployeePosition;
   employmentDates: EmploymentDates;
+  /** Service history, oldest first. Absent on people who have never left. */
+  employmentPeriods?: EmploymentPeriod[];
   workSchedule: WorkSchedule;
   
   // Statutory (Uganda)
@@ -604,9 +668,13 @@ export interface EmployeeSummary {
   employmentStatus: EmploymentStatus;
   employmentType: EmploymentType;
   
-  // Dates
-  joiningDate: Timestamp;
+  // Dates. Absent on partial records: shown as unknown, never defaulted to today.
+  joiningDate?: Timestamp;
+  /** 0 when the joining date is unknown. */
   yearsOfService: number;
+
+  // Schedule (overtime baseline and working-day counts)
+  workSchedule?: WorkSchedule;
   
   // Quick stats
   directReports: number;
@@ -652,7 +720,10 @@ export interface CreateEmployeeInput {
     isManagement: boolean;
   };
   joiningDate: string;  // ISO date
-  
+
+  /** Whether overtime may be recorded for this person. */
+  overtimeEligible?: boolean;
+
   // Optional fields
   personalEmail?: string;
   maritalStatus?: MaritalStatus;
@@ -682,6 +753,9 @@ export interface CreateEmployeeInput {
  * Employee update input (partial)
  */
 export interface UpdateEmployeeInput {
+  /** ISO date; replaces employmentDates.joiningDate (checked by parseJoiningDate). */
+  joiningDate?: string;
+  overtimeEligible?: boolean;
   // Personal
   firstName?: string;
   middleName?: string;
@@ -751,6 +825,38 @@ export interface ChangeEmployeeStatusInput {
   noticePeriodDays?: number;
   
   notes?: string;
+}
+
+/**
+ * Reinstatement: bring someone who has left back onto the same record.
+ * Not a status change: terminal statuses stay terminal, and coming back is its
+ * own decision with its own record.
+ */
+export interface ReinstateEmployeeInput {
+  employeeId: EmployeeId;
+  /** First day back. Must be after the last working day. */
+  reinstatementDate: string;  // ISO date
+  newStatus: Extract<EmploymentStatus, 'active' | 'probation'>;
+  /** Whether prior service counts towards tenure-based entitlements. */
+  serviceContinuity: ServiceContinuity;
+  reason: string;
+  /** Defaults to the previous employment type. */
+  employmentType?: EmploymentType;
+  /** Basic salary for the new stint. Omit to keep the last figure. */
+  basicSalary?: number;
+  /** Re-enable the login that leaving switched off. */
+  restoreSystemAccess?: boolean;
+  notes?: string;
+}
+
+/** The final-settlement instruction for a stint that has ended. */
+export interface FinalSettlementInput {
+  /** Omit to leave undecided; 0 means "confirmed none owed". */
+  leaveDaysToEncash?: number;
+  recoverBalancesInFull?: boolean;
+  notes?: string;
+  /** Defaults to the latest closed period. */
+  periodId?: string;
 }
 
 /**

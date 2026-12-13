@@ -27,6 +27,12 @@ import {
   Shield,
   UserPlus,
   ExternalLink,
+  BadgeCheck,
+  LogOut,
+  RefreshCw,
+  TrendingUp,
+  Undo2,
+  Wallet,
 } from 'lucide-react';
 
 import { Button } from '@/core/components/ui/button';
@@ -49,6 +55,15 @@ import { RoleAssignmentSection } from '@/modules/hr-central/components/employees
 import { SubsidiaryAllocationsCard } from '@/modules/hr-central/components/employees/SubsidiaryAllocationsCard';
 import { WebsiteProfileCard } from '@/modules/hr-central/components/employees/WebsiteProfileCard';
 import { employeeService } from '@/modules/hr-central/services/employee.service';
+import { useAdvances } from '@/modules/hr-central/payroll/hooks/usePayrollRecords';
+import type { RecoverableBalance } from '@/modules/hr-central/payroll/utils/finalSettlement';
+import { EmployeeStatusDialog } from '@/modules/hr-central/components/employees/EmployeeStatusDialog';
+import { EmployeeReinstateDialog } from '@/modules/hr-central/components/employees/EmployeeReinstateDialog';
+import { FinalSettlementDialog } from '@/modules/hr-central/components/employees/FinalSettlementDialog';
+import { EmployeeTransferDialog } from '@/modules/hr-central/components/employees/EmployeeTransferDialog';
+import type { EmploymentStatus } from '@/modules/hr-central/types/employee.types';
+import { isTerminalEmploymentStatus } from '@/modules/hr-central/config/employee.constants';
+import { departmentLabel } from '@/shared/constants/departments';
 import { useAuth } from '@/integration/store';
 import { useCurrentDawinUser, createUser, getUserByUid } from '@/core/settings';
 import {
@@ -138,6 +153,30 @@ export function EmployeeDetailPage() {
   const [hasDawinUser, setHasDawinUser] = useState<boolean | null>(null); // null = loading
 
   const { employee, loading, error } = useEmployee(employeeId || null);
+  const [statusDialogOpen, setStatusDialogOpen] = useState(false);
+  const [statusPreset, setStatusPreset] = useState<EmploymentStatus | undefined>(undefined);
+  const [transferDialogOpen, setTransferDialogOpen] = useState(false);
+  const [reinstateDialogOpen, setReinstateDialogOpen] = useState(false);
+  const [settlementDialogOpen, setSettlementDialogOpen] = useState(false);
+
+  // Open advance balances feed the final-settlement preview: a fully
+  // recovered advance is not a debt.
+  const { advances } = useAdvances(employeeId ? { employeeId } : undefined);
+  const outstandingBalances: RecoverableBalance[] = (advances || [])
+    .filter(a => (a.status === 'disbursed' || a.status === 'partially_recovered')
+      && Number(a.balanceRemaining) > 0)
+    .map(a => ({
+      id: a.id,
+      type: 'advance' as const,
+      description: `Salary advance (${a.reason || 'no reason recorded'})`,
+      balanceRemaining: Number(a.balanceRemaining) || 0,
+      instalment: Number(a.monthlyDeduction) || 0,
+    }));
+
+  const openStatusDialog = (preset?: EmploymentStatus) => {
+    setStatusPreset(preset);
+    setStatusDialogOpen(true);
+  };
 
   // Check if employee actually has a DawinUser doc (not just a Firebase Auth UID)
   useEffect(() => {
@@ -194,6 +233,9 @@ export function EmployeeDetailPage() {
   }
 
   const fullName = `${employee.firstName} ${employee.middleName || ''} ${employee.lastName}`.trim();
+  const hasLeft = isTerminalEmploymentStatus(employee.employmentStatus);
+  // The callable decides (parent-org staff); admins are who this page can tell apart.
+  const canManageStanding = isAdmin || isSuperUser;
   const primaryPhone = employee.phoneNumbers?.find(p => p.isPrimary)?.number || employee.phoneNumbers?.[0]?.number;
 
   return (
@@ -224,7 +266,7 @@ export function EmployeeDetailPage() {
               </Badge>
             </div>
             <p className="text-muted-foreground">
-              {employee.position?.title} • {employee.position?.departmentId}
+              {employee.position?.title} • {departmentLabel(employee.position?.departmentId)}
             </p>
             <p className="text-sm text-muted-foreground">
               Employee #{employee.employeeNumber}
@@ -252,10 +294,49 @@ export function EmployeeDetailPage() {
                 <DollarSign className="h-4 w-4 mr-2" />
                 View Payroll
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive">
-                Deactivate Employee
-              </DropdownMenuItem>
+              {/* Standing is changed by parent-org HR, through the lifecycle callable. */}
+              {canManageStanding && employee.employmentStatus === 'probation' && (
+                <DropdownMenuItem onClick={() => openStatusDialog('active')}>
+                  <BadgeCheck className="h-4 w-4 mr-2" />
+                  Confirm to Permanent
+                </DropdownMenuItem>
+              )}
+              {canManageStanding && !hasLeft && (
+                <DropdownMenuItem onClick={() => openStatusDialog()}>
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                  Change Status
+                </DropdownMenuItem>
+              )}
+              {canManageStanding && !hasLeft && (
+                <DropdownMenuItem onClick={() => setTransferDialogOpen(true)}>
+                  <TrendingUp className="h-4 w-4 mr-2" />
+                  Promote or Transfer
+                </DropdownMenuItem>
+              )}
+              {canManageStanding && hasLeft && (
+                <DropdownMenuItem onClick={() => setSettlementDialogOpen(true)}>
+                  <Wallet className="h-4 w-4 mr-2" />
+                  Final Settlement
+                </DropdownMenuItem>
+              )}
+              {canManageStanding && hasLeft && (
+                <DropdownMenuItem onClick={() => setReinstateDialogOpen(true)}>
+                  <Undo2 className="h-4 w-4 mr-2" />
+                  Reinstate Employee
+                </DropdownMenuItem>
+              )}
+              {canManageStanding && !hasLeft && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onClick={() => openStatusDialog('terminated')}
+                  >
+                    <LogOut className="h-4 w-4 mr-2" />
+                    End Employment
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -415,7 +496,7 @@ export function EmployeeDetailPage() {
                 <InfoRow label="Position" value={employee.position?.title} icon={Briefcase} />
                 <InfoRow 
                   label="Department" 
-                  value={employee.position?.departmentId} 
+                  value={departmentLabel(employee.position?.departmentId)} 
                   icon={Building2} 
                 />
                 <InfoRow label="Joining Date" value={formatDate(employee.employmentDates?.joiningDate)} icon={Calendar} />
@@ -447,7 +528,7 @@ export function EmployeeDetailPage() {
                 <InfoRow label="Grade Level" value={employee.position?.gradeLevel} />
                 <InfoRow 
                   label="Department" 
-                  value={employee.position?.departmentId} 
+                  value={departmentLabel(employee.position?.departmentId)} 
                 />
                 <InfoRow label="Location" value={employee.position?.location} />
                 <InfoRow label="Management Role" value={employee.position?.isManagement ? 'Yes' : 'No'} />
@@ -470,6 +551,51 @@ export function EmployeeDetailPage() {
               </CardContent>
             </Card>
           </div>
+
+          {/* Service history: only for people who have left and returned. */}
+          {(employee.employmentPeriods?.length ?? 0) > 1 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">Service History</CardTitle>
+                <CardDescription>
+                  Each period is paid on its own dates. Payslips issued during an earlier
+                  period keep their original proration.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {employee.employmentPeriods!.map((period, index) => (
+                  <div
+                    key={period.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+                  >
+                    <div>
+                      <p className="font-medium">
+                        {formatDate(period.startDate)} to{' '}
+                        {period.endDate || period.exitDate
+                          ? formatDate(period.endDate ?? period.exitDate)
+                          : 'present'}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Period {index + 1}
+                        {period.endStatus
+                          ? ` · ended: ${EMPLOYMENT_STATUS_LABELS[period.endStatus] || period.endStatus}`
+                          : ''}
+                        {period.endReason ? ` (${period.endReason.replace(/_/g, ' ')})` : ''}
+                      </p>
+                    </div>
+                    {period.reinstatement && (
+                      <Badge variant="secondary">
+                        Reinstated ·{' '}
+                        {period.reinstatement.serviceContinuity === 'continuous'
+                          ? 'continuous service'
+                          : 'break in service'}
+                      </Badge>
+                    )}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
 
           {/* Work Schedule */}
           <Card>
@@ -875,6 +1001,56 @@ export function EmployeeDetailPage() {
           )}
         </TabsContent>
       </Tabs>
+
+      {statusDialogOpen && (
+        <EmployeeStatusDialog
+          open={statusDialogOpen}
+          employee={{
+            id: employee.id,
+            employeeNumber: employee.employeeNumber,
+            fullName,
+            employmentStatus: employee.employmentStatus,
+          }}
+          currentUserId={authUserId || 'system'}
+          presetStatus={statusPreset}
+          onClose={() => setStatusDialogOpen(false)}
+        />
+      )}
+
+      {settlementDialogOpen && (
+        <FinalSettlementDialog
+          open={settlementDialogOpen}
+          employee={employee}
+          outstanding={outstandingBalances}
+          currentUserId={authUserId || 'system'}
+          onClose={() => setSettlementDialogOpen(false)}
+        />
+      )}
+
+      {reinstateDialogOpen && (
+        <EmployeeReinstateDialog
+          open={reinstateDialogOpen}
+          employee={employee}
+          currentUserId={authUserId || 'system'}
+          onClose={() => setReinstateDialogOpen(false)}
+        />
+      )}
+
+      {transferDialogOpen && (
+        <EmployeeTransferDialog
+          open={transferDialogOpen}
+          employee={{
+            id: employee.id,
+            employeeNumber: employee.employeeNumber,
+            fullName,
+            currentTitle: employee.position?.title,
+            currentDepartmentId: employee.position?.departmentId,
+            currentBasicSalary: Number(employee.customFields?.basicSalary) || 0,
+          }}
+          currentUserId={authUserId || 'system'}
+          onClose={() => setTransferDialogOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -34,7 +34,9 @@ import {
 } from '@/core/components/ui/select';
 import { Skeleton } from '@/core/components/ui/skeleton';
 import { cn } from '@/shared/lib/utils';
-import { useEmployeeList } from '@/modules/hr-central/hooks/useEmployee';
+import { useAllEmployees } from '@/modules/hr-central/hooks/useEmployee';
+import { filterRoster } from '@/modules/hr-central/utils/staffStanding';
+import { departmentLabel } from '@/shared/constants/departments';
 import { EmployeeSummary } from '@/modules/hr-central/types/employee.types';
 
 // ============================================================================
@@ -177,7 +179,7 @@ function EmployeeCard({ node, onToggle, onSelect, zoom, expandedNodes }: Employe
               <p className="text-xs text-muted-foreground truncate">{employee.title}</p>
               <div className="flex items-center gap-1 mt-1">
                 <Badge variant="outline" className="text-xs px-1.5 py-0">
-                  {employee.departmentId}
+                  {departmentLabel(employee.departmentId)}
                 </Badge>
                 {hasChildren && (
                   <Badge variant="secondary" className="text-xs px-1.5 py-0">
@@ -319,7 +321,7 @@ function ListView({ nodes, onSelect, expandedNodes, onToggle }: ListViewProps) {
             <p className="text-sm text-muted-foreground">{employee.title}</p>
           </div>
           
-          <Badge variant="outline">{employee.departmentId}</Badge>
+          <Badge variant="outline">{departmentLabel(employee.departmentId)}</Badge>
           
           <div className="text-sm text-muted-foreground">{employee.email}</div>
         </div>
@@ -372,7 +374,7 @@ function DetailPanel({ employee, onClose, onViewProfile }: DetailPanelProps) {
             <Building2 className="h-5 w-5 text-muted-foreground" />
             <div>
               <p className="text-sm text-muted-foreground">Department</p>
-              <p className="font-medium">{employee.departmentId}</p>
+              <p className="font-medium">{departmentLabel(employee.departmentId)}</p>
             </div>
           </div>
           
@@ -441,7 +443,10 @@ function DetailPanel({ employee, onClose, onViewProfile }: DetailPanelProps) {
 
 export default function OrgStructurePage() {
   const navigate = useNavigate();
-  const { employees, loading } = useEmployeeList();
+  // Whole roster, then current staff only: a paged list let leavers take
+  // slots and real staff fall off the chart.
+  const { employees: roster, loading } = useAllEmployees();
+  const employees = useMemo(() => filterRoster(roster, 'current'), [roster]);
   
   const [viewMode, setViewMode] = useState<ViewMode>('tree');
   const [zoom, setZoom] = useState(1);
@@ -454,10 +459,7 @@ export default function OrgStructurePage() {
   const orgTree = useMemo(() => {
     if (!employees || employees.length === 0) return [];
     
-    // Filter by active/probation status
-    let filtered = employees.filter(emp => 
-      emp.employmentStatus === 'active' || emp.employmentStatus === 'probation'
-    );
+    let filtered = employees;
     
     // Filter by department
     if (departmentFilter !== 'all') {
@@ -492,7 +494,9 @@ export default function OrgStructurePage() {
   // Get unique departments
   const departments = useMemo(() => {
     if (!employees) return [];
-    const depts = new Set(employees.map(emp => emp.departmentId));
+    const depts = new Set(
+      employees.map(emp => String(emp.departmentId ?? '')).filter(id => id.trim() !== ''),
+    );
     return Array.from(depts).sort();
   }, [employees]);
   
@@ -649,7 +653,7 @@ export default function OrgStructurePage() {
               <SelectContent>
                 <SelectItem value="all">All Departments</SelectItem>
                 {departments.map(dept => (
-                  <SelectItem key={dept} value={dept}>{dept}</SelectItem>
+                  <SelectItem key={dept} value={dept}>{departmentLabel(dept)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

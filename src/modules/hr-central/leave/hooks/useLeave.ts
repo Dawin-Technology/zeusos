@@ -50,6 +50,7 @@ interface UseLeaveRequestsReturn {
   refresh: () => Promise<void>;
 }
 
+/** `subsidiaryId` 'all' lists every company (HR is a group service). */
 export function useLeaveRequests(
   subsidiaryId: string,
   filter?: Partial<LeaveRequestFilter>
@@ -66,8 +67,8 @@ export function useLeaveRequests(
       setError(null);
       
       const data = await getLeaveRequests({
-        subsidiaryId,
         ...filter,
+        subsidiaryId: subsidiaryId === 'all' ? undefined : subsidiaryId,
       });
       
       setRequests(data);

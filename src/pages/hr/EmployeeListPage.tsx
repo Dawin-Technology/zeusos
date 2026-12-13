@@ -43,11 +43,56 @@ import {
   DropdownMenuTrigger,
 } from '@/core/components/ui/dropdown-menu';
 
-import { useEmployeeList } from '@/modules/hr-central/hooks/useEmployee';
+import { useAllEmployees } from '@/modules/hr-central/hooks/useEmployee';
 import { bulkSetEmployeeSubsidiary } from '@/modules/hr-central/services/employee.service';
 import { useSubsidiary } from '@/contexts/SubsidiaryContext';
 import { useCurrentUserId } from '@/contexts/AuthContext';
-import type { EmploymentStatus } from '@/modules/hr-central/types/employee.types';
+import type { EmploymentStatus, EmployeeSummary } from '@/modules/hr-central/types/employee.types';
+import { DEPARTMENT_OPTIONS, departmentLabel } from '@/shared/constants/departments';
+import {
+  DEFAULT_ROSTER_VIEW,
+  ROSTER_VIEW_LABELS,
+  countByStanding,
+  filterRoster,
+  isFormerStaff,
+  isRosterView,
+  type RosterView,
+} from '@/modules/hr-central/utils/staffStanding';
+
+const STATUS_OPTIONS: Array<{ value: EmploymentStatus; label: string }> = [
+  { value: 'active', label: 'Active' },
+  { value: 'probation', label: 'Probation' },
+  { value: 'on_leave', label: 'On Leave' },
+  { value: 'notice_period', label: 'Notice Period' },
+  { value: 'suspended', label: 'Suspended' },
+  { value: 'terminated', label: 'Terminated' },
+  { value: 'resigned', label: 'Resigned' },
+  { value: 'retired', label: 'Retired' },
+];
+
+/** A roster slice (current / former / everyone) or one exact status. */
+type StatusFilter = RosterView | EmploymentStatus;
+
+function parseStatusFilter(raw: string | null): StatusFilter {
+  if (!raw) return DEFAULT_ROSTER_VIEW;
+  if (isRosterView(raw)) return raw;
+  return STATUS_OPTIONS.some((o) => o.value === raw) ? (raw as EmploymentStatus) : DEFAULT_ROSTER_VIEW;
+}
+
+function applyStatusFilter(employees: EmployeeSummary[], filter: StatusFilter): EmployeeSummary[] {
+  return isRosterView(filter)
+    ? filterRoster(employees, filter)
+    : employees.filter((e) => e.employmentStatus === filter);
+}
+
+function matchesSearch(e: EmployeeSummary, terms: string[]): boolean {
+  if (terms.length === 0) return true;
+  const haystack = [e.fullName, e.email, e.title, e.employeeNumber, e.departmentName]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  return terms.every((t) => haystack.includes(t));
+}
 
 const STATUS_TONE: Record<EmploymentStatus, 'green' | 'amber' | 'red' | 'blue' | 'na'> = {
   active: 'green',
@@ -68,8 +113,10 @@ export function EmployeeListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   
   const [search, setSearch] = useState(searchParams.get('search') || '');
-  const [statusFilter, setStatusFilter] = useState<EmploymentStatus | 'all'>(
-    (searchParams.get('status') as EmploymentStatus) || 'all'
+  // Leavers stay on record but are hidden by default: the directory opens on
+  // current staff, and "Former staff" / "Everyone" brings them back.
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(
+    parseStatusFilter(searchParams.get('status'))
   );
   const [departmentFilter, setDepartmentFilter] = useState(searchParams.get('department') || 'all');
   const [sortField, setSortField] = useState<SortField>('name');
@@ -77,24 +124,46 @@ export function EmployeeListPage() {
   const [page, setPage] = useState(0);
   const [rowsPerPage] = useState(25);
 
-  const { employees, loading, error } = useEmployeeList(
-    {
-      searchQuery: search || undefined,
-      employmentStatuses: statusFilter === 'all' ? undefined : [statusFilter],
-      departmentIds: departmentFilter === 'all' ? undefined : [departmentFilter] as any,
-    }
+  // The WHOLE roster, filtered here: a paged list hid everyone past the first page.
+  const { employees: roster, loading, error, refresh: refreshRoster } = useAllEmployees();
+
+  const searchTerms = useMemo(
+    () => search.toLowerCase().split(/\s+/).filter(Boolean),
+    [search]
   );
 
-  // Mock departments for now - should come from a department hook
-  const departments: Array<{ id: string; name: string }> = [];
+  const searchMatched = useMemo(
+    () =>
+      roster.filter(
+        (e) =>
+          matchesSearch(e, searchTerms) &&
+          (departmentFilter === 'all' || e.departmentId === departmentFilter)
+      ),
+    [roster, searchTerms, departmentFilter]
+  );
+
+  const employees = useMemo(
+    () => applyStatusFilter(searchMatched, statusFilter),
+    [searchMatched, statusFilter]
+  );
+
+  const standing = useMemo(() => countByStanding(roster), [roster]);
+  // Leavers who match the search but are hidden by the current-staff view.
+  const hiddenFormerMatches = useMemo(
+    () => (statusFilter === 'current' ? searchMatched.filter(isFormerStaff).length : 0),
+    [searchMatched, statusFilter]
+  );
+
+  const departments = DEPARTMENT_OPTIONS.map((d) => ({ id: d.id, name: d.label }));
 
   // Update URL params
   useEffect(() => {
     const params = new URLSearchParams();
     if (search) params.set('search', search);
-    if (statusFilter !== 'all') params.set('status', statusFilter);
+    if (statusFilter !== DEFAULT_ROSTER_VIEW) params.set('status', statusFilter);
     if (departmentFilter !== 'all') params.set('department', departmentFilter);
     setSearchParams(params, { replace: true });
+    setPage(0);
   }, [search, statusFilter, departmentFilter, setSearchParams]);
 
   // Sort employees
@@ -155,11 +224,12 @@ export function EmployeeListPage() {
 
   const handleClearFilters = () => {
     setSearch('');
-    setStatusFilter('all');
+    setStatusFilter(DEFAULT_ROSTER_VIEW);
     setDepartmentFilter('all');
   };
 
-  const hasActiveFilters = search || statusFilter !== 'all' || departmentFilter !== 'all';
+  const hasActiveFilters =
+    !!search || statusFilter !== DEFAULT_ROSTER_VIEW || departmentFilter !== 'all';
 
   // ── Bulk subsidiary tagging ─────────────────────────────────────────
   const { subsidiaries, currentSubsidiary } = useSubsidiary();
@@ -215,7 +285,7 @@ export function EmployeeListPage() {
       clearSelection();
       // Force a reload — the useEmployeeList hook will re-fetch on
       // next mount; for now the simplest signal is a route refresh.
-      window.location.reload();
+      refreshRoster();
     } catch (e) {
       setBulkError(e instanceof Error ? e.message : 'Bulk update failed');
     } finally {
@@ -254,7 +324,21 @@ export function EmployeeListPage() {
             Employees
           </h1>
           <p className="mt-1 text-[12.5px]" style={{ color: 'var(--fg-secondary)' }}>
-            {sortedEmployees.length} total employees · People operations across all subsidiaries
+            {standing.current} current staff
+            {standing.former > 0 && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  className="underline-offset-2 hover:underline"
+                  style={{ color: 'var(--fg-tertiary)' }}
+                  onClick={() => setStatusFilter('former')}
+                >
+                  {standing.former} former
+                </button>
+              </>
+            )}
+            {' · '}People across the group
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -294,18 +378,17 @@ export function EmployeeListPage() {
               )}
             </div>
             
-            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as EmploymentStatus | 'all')}>
-              <SelectTrigger className="w-[150px]">
+            <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as StatusFilter)}>
+              <SelectTrigger className="w-[170px]" aria-label="Staff status">
                 <SelectValue placeholder="Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
-                <SelectItem value="active">Active</SelectItem>
-                <SelectItem value="probation">Probation</SelectItem>
-                <SelectItem value="on_leave">On Leave</SelectItem>
-                <SelectItem value="suspended">Suspended</SelectItem>
-                <SelectItem value="terminated">Terminated</SelectItem>
-                <SelectItem value="resigned">Resigned</SelectItem>
+                <SelectItem value="current">{ROSTER_VIEW_LABELS.current} ({standing.current})</SelectItem>
+                <SelectItem value="former">{ROSTER_VIEW_LABELS.former} ({standing.former})</SelectItem>
+                <SelectItem value="all">{ROSTER_VIEW_LABELS.all}</SelectItem>
+                {STATUS_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
 
@@ -481,7 +564,12 @@ export function EmployeeListPage() {
               ) : paginatedEmployees.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-10 text-center" style={{ color: 'var(--fg-tertiary)' }}>
-                    {hasActiveFilters ? 'No employees match your filters' : 'No employees found'}
+                    {hasActiveFilters ? 'No employees match your filters' : 'No current staff found'}
+                    {hiddenFormerMatches > 0 && (
+                      <Button variant="link" size="sm" onClick={() => setStatusFilter('all')} className="ml-2">
+                        Show {hiddenFormerMatches} former staff
+                      </Button>
+                    )}
                     {hasActiveFilters && (
                       <Button variant="link" size="sm" onClick={handleClearFilters} className="ml-2">
                         Clear filters
@@ -492,6 +580,7 @@ export function EmployeeListPage() {
               ) : (
                 paginatedEmployees.map((employee) => {
                   const isSelected = selectedIds.has(employee.id);
+                  const isFormer = isFormerStaff(employee);
                   return (
                   <tr
                     key={employee.id}
@@ -500,7 +589,9 @@ export function EmployeeListPage() {
                       borderColor: 'var(--border-subtle)',
                       backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
                       height: 'var(--row-h)',
+                      opacity: isFormer ? 0.6 : undefined,
                     }}
+                    data-former-staff={isFormer || undefined}
                     onMouseEnter={(e) => {
                       if (!isSelected)
                         e.currentTarget.style.backgroundColor = 'var(--bg-sunken)';
@@ -551,7 +642,7 @@ export function EmployeeListPage() {
                       </div>
                     </td>
                     <td className="px-3 py-2 text-[13px]" style={{ color: 'var(--fg-secondary)' }}>
-                      {employee.departmentName || employee.departmentId || '—'}
+                      {employee.departmentName || departmentLabel(employee.departmentId)}
                     </td>
                     <td className="px-3 py-2 text-[13px]" style={{ color: 'var(--fg-primary)' }}>
                       {employee.title || '—'}

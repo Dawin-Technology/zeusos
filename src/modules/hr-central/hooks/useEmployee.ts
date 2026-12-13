@@ -25,6 +25,9 @@ import {
   CreateEmployeeInput,
   UpdateEmployeeInput,
   ChangeEmployeeStatusInput,
+  ReinstateEmployeeInput,
+  FinalSettlementInput,
+  EmploymentStatus,
   TransferEmployeeInput,
 } from '../types/employee.types';
 import { employeeService } from '../services/employee.service';
@@ -250,6 +253,54 @@ export function useEmployeeSearch(
 }
 
 // ============================================
+// Full Roster Hook (no pagination)
+// ============================================
+
+interface UseAllEmployeesResult {
+  employees: EmployeeSummary[];
+  loading: boolean;
+  error: Error | null;
+  refresh: () => void;
+}
+
+/**
+ * The ENTIRE roster (optionally status-filtered), no page cap. For surfaces
+ * where a truncated list is a data bug: manager pickers, payroll views.
+ */
+export function useAllEmployees(
+  statuses?: readonly EmploymentStatus[]
+): UseAllEmployeesResult {
+  const [employees, setEmployees] = useState<EmployeeSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+
+  // Joined so an inline array literal does not re-trigger the fetch.
+  const statusKey = statuses?.join(',') ?? '';
+
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await employeeService.listAllEmployeeSummaries(
+        statusKey ? (statusKey.split(',') as EmploymentStatus[]) : undefined
+      );
+      setEmployees(result);
+      setError(null);
+    } catch (err) {
+      console.error('Error fetching all employees:', err);
+      setError(err as Error);
+    } finally {
+      setLoading(false);
+    }
+  }, [statusKey]);
+
+  useEffect(() => {
+    fetchAll();
+  }, [fetchAll]);
+
+  return { employees, loading, error, refresh: fetchAll };
+}
+
+// ============================================
 // Employee Actions Hook
 // ============================================
 
@@ -258,6 +309,8 @@ interface UseEmployeeActionsResult {
   updateEmployee: (id: EmployeeId, input: UpdateEmployeeInput) => Promise<Employee>;
   changeStatus: (input: ChangeEmployeeStatusInput) => Promise<Employee>;
   transferEmployee: (input: TransferEmployeeInput) => Promise<Employee>;
+  reinstate: (input: ReinstateEmployeeInput) => Promise<Employee>;
+  recordFinalSettlement: (employeeId: EmployeeId, input: FinalSettlementInput) => Promise<Employee>;
   confirmEmployee: (id: EmployeeId, notes?: string) => Promise<Employee>;
   deleteEmployee: (id: EmployeeId, reason: string) => Promise<void>;
   loading: boolean;
@@ -309,6 +362,18 @@ export function useEmployeeActions(currentUserId: string): UseEmployeeActionsRes
     [currentUserId, withLoading]
   );
 
+  const reinstate = useCallback(
+    (input: ReinstateEmployeeInput) =>
+      withLoading(() => employeeService.reinstateEmployee(input, currentUserId)),
+    [currentUserId, withLoading]
+  );
+
+  const recordFinalSettlement = useCallback(
+    (employeeId: EmployeeId, input: FinalSettlementInput) =>
+      withLoading(() => employeeService.recordFinalSettlement(employeeId, input, currentUserId)),
+    [currentUserId, withLoading]
+  );
+
   const confirmEmployee = useCallback(
     (id: EmployeeId, notes?: string) =>
       withLoading(() => employeeService.confirmEmployee(id, currentUserId, notes)),
@@ -326,6 +391,8 @@ export function useEmployeeActions(currentUserId: string): UseEmployeeActionsRes
     updateEmployee,
     changeStatus,
     transferEmployee,
+    reinstate,
+    recordFinalSettlement,
     confirmEmployee,
     deleteEmployee,
     loading,
@@ -649,25 +716,8 @@ export function useOrgChart(
     const employee = await employeeService.getEmployee(employeeId);
     if (!employee) return null;
 
-    const summary: EmployeeSummary = {
-      id: employee.id,
-      employeeNumber: employee.employeeNumber,
-      subsidiaryId: employee.subsidiaryId,
-      fullName: `${employee.firstName} ${employee.lastName}`,
-      photoUrl: employee.photoUrl,
-      email: employee.email,
-      phone: employee.phoneNumbers.find(p => p.isPrimary)?.number,
-      title: employee.position.title,
-      departmentId: employee.position.departmentId,
-      reportingTo: employee.position.reportingTo,
-      employmentStatus: employee.employmentStatus,
-      employmentType: employee.employmentType,
-      joiningDate: employee.employmentDates.joiningDate,
-      yearsOfService: 0,
-      directReports: employee.position.directReports || 0,
-      activeTaskCount: 0,
-      hasSystemAccess: employee.systemAccess?.isActive || false,
-    };
+    // The shared mapper tolerates partial records.
+    const summary: EmployeeSummary = employeeService.employeeToSummary(employee);
 
     const node: OrgChartNode = {
       employee: summary,

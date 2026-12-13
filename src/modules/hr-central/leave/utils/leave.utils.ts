@@ -246,19 +246,36 @@ export function calculateServiceYears(joiningDate: Date): number {
 export function checkLeaveEligibility(
   leaveType: LeaveType,
   employeeData: {
-    gender: 'male' | 'female';
-    joiningDate: Date;
+    gender?: 'male' | 'female';
+    /**
+     * `null` when the record has no usable joining date. Unknown service
+     * counts as 0 months: a type with a minimum service period is refused
+     * with a reason that names the missing field.
+     */
+    joiningDate: Date | null;
     employmentType: string;
   }
 ): { eligible: boolean; reason?: string } {
   const config = getLeaveEntitlementConfig(leaveType);
   
-  const serviceMonths = calculateServiceMonths(employeeData.joiningDate);
-  if (serviceMonths < config.minServiceMonths) {
-    return {
-      eligible: false,
-      reason: `Minimum ${config.minServiceMonths} months service required. Current service: ${serviceMonths} months.`,
-    };
+  if (employeeData.joiningDate === null) {
+    if (config.minServiceMonths > 0) {
+      return {
+        eligible: false,
+        reason:
+          `${LEAVE_TYPE_LABELS[leaveType]} requires ${config.minServiceMonths} months of service, ` +
+          'but this employee has no joining date recorded. Add the joining date to the ' +
+          'employee record before requesting this leave type.',
+      };
+    }
+  } else {
+    const serviceMonths = calculateServiceMonths(employeeData.joiningDate);
+    if (serviceMonths < config.minServiceMonths) {
+      return {
+        eligible: false,
+        reason: `Minimum ${config.minServiceMonths} months service required. Current service: ${serviceMonths} months.`,
+      };
+    }
   }
   
   if (config.genderRestriction && config.genderRestriction !== employeeData.gender) {

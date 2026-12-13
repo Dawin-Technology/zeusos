@@ -215,6 +215,7 @@ const EmployeeCreatePage = lazyWithRetry(() => import('@/pages/hr/EmployeeCreate
 const EmployeeDetailPage = lazyWithRetry(() => import('@/pages/hr/EmployeeDetailPage'));
 const EmployeeEditPage = lazyWithRetry(() => import('@/pages/hr/EmployeeEditPage'));
 const LeaveManagementPage = lazyWithRetry(() => import('@/pages/hr/LeaveManagementPage'));
+const LeaveRequestFormPage = lazyWithRetry(() => import('@/pages/hr/LeaveRequestFormPage'));
 const PayrollPage = lazyWithRetry(() => import('@/pages/hr/PayrollPage'));
 const OrgStructurePage = lazyWithRetry(() => import('@/pages/hr/OrgStructurePage'));
 
@@ -444,10 +445,12 @@ export const router = createBrowserRouter([
         children: [
           { index: true,                     element: <Navigate to="employees" replace /> },
           { path: 'employees',               element: <EmployeeListPage /> },
-          { path: 'employees/new',           element: <EmployeeCreatePage /> },
+          // Writing a record and all of leave are HR's (parent-org), like the rules.
+          { path: 'employees/new',           element: <ParentOrgGuard><EmployeeCreatePage /></ParentOrgGuard> },
           { path: 'employees/:employeeId',   element: <EmployeeDetailPage /> },
-          { path: 'employees/:employeeId/edit', element: <EmployeeEditPage /> },
-          { path: 'leave',                   element: <LeaveManagementPage /> },
+          { path: 'employees/:employeeId/edit', element: <ParentOrgGuard><EmployeeEditPage /></ParentOrgGuard> },
+          { path: 'leave',                   element: <ParentOrgGuard><LeaveManagementPage /></ParentOrgGuard> },
+          { path: 'leave/new',               element: <ParentOrgGuard><LeaveRequestFormPage /></ParentOrgGuard> },
           { path: 'payroll',                 element: <PayrollPage /> },
           { path: 'org-structure',           element: <OrgStructurePage /> },
           // Phase 6.UI.A — Role Profile + Role Assignment admin (PR 6).

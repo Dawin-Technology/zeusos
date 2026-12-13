@@ -4846,6 +4846,10 @@ const website = require('./src/website');
 const jobPositions = require('./src/hr-central/job-positions');
 Object.assign(exports, website, jobPositions);
 
+// HR port (docs/HR_PORT.md): the one writer of an employee's status, service
+// history, promotion/transfer and final-settlement instruction.
+exports.employeeLifecycleAction = require('./src/hr-central/employee-lifecycle').employeeLifecycleAction;
+
 // ─── AI platform layer (DawinOS stream D port — docs/AI_PLATFORM_LAYER.md) ───
 // Every model call is recorded to `ai_usage_events` at the client boundaries
 // (utils/claudeClient, ai/_anthropic, utils/geminiClient) and attributed by

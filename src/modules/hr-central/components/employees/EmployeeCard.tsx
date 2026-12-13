@@ -52,7 +52,7 @@ export interface EmployeeCardData {
   title: string;
   departmentId: string;
   employmentStatus: EmploymentStatus;
-  joiningDate: Timestamp;
+  joiningDate?: Timestamp;
   directReports: number;
 }
 
@@ -171,7 +171,7 @@ export const EmployeeCard: React.FC<EmployeeCardProps> = ({
               {/* Meta info */}
               <Box sx={{ display: 'flex', gap: 2, mt: 1, flexWrap: 'wrap' }}>
                 <Typography variant="caption" color="text.secondary">
-                  Joined {format(employee.joiningDate.toDate(), 'dd MMM yyyy')}
+                  {employee.joiningDate ? `Joined ${format(employee.joiningDate.toDate(), 'dd MMM yyyy')}` : 'Joining date not recorded'}
                 </Typography>
                 {employee.directReports > 0 && (
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
