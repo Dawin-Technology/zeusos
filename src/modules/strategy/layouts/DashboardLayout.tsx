@@ -68,7 +68,6 @@ export const DashboardLayout: React.FC = () => {
         subtitle="Strategy & Performance Management"
         tabs={STRATEGY_TABS}
         accentColor="blue"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />

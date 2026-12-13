@@ -40,8 +40,7 @@ any work showed; it is now about 95px.
   render a second page title above it on desktop.
 - **A module's index route** that only redirects to its first tab should be
   `<ModuleLanding moduleKey="/x" fallback="/x/first" />`, so the URL `/x` reopens the last tab.
-  Only when every tab shares the `/x` prefix (HR's tabs span `/hr` and `/performance`, so HR has
-  no tab memory).
+  When the tabs do not all share the `/x` prefix, pass `moduleKey="/x"` to `ModuleTabNav` (HR does).
 - **Nav items still come from the manifest.** The Group menu, the sheet and the command palette
   read the same lists the sidebar does; add an entry there, not in a component.
 - **No floating corner surfaces.** The phone tab bar is the one fixed bottom element; the context
@@ -62,12 +61,20 @@ any work showed; it is now about 95px.
 - The "icon pills" top-navigation preference (`PillNav`) and DawinOS's own `SoftRail`.
 - Favourites star on the crumb; the "This page" section hoisted into the rail.
 - DawinOS's cross-subsidiary search changes in the command palette.
-- Tab memory for HR (tabs span two roots) and `ModuleLanding` on modules whose index is a real
-  page rather than a redirect.
-- Removing the unmounted first-generation shell (`MainLayout`, `TopNavBar`, `UnifiedSidebar`,
-  `GroupMegaMenu`, `GroupNavPills`): nothing routes to it.
-- A few manifest icons have no entry in the icon map and render as blank circles in the rail and
-  the sheet (Inbox, Pricing, Billing, Approvals). That predates this port.
+
+## Follow-ups done on the same PR
+
+- **Icons.** Every icon the sidebar, the Group menu and the command palette name is now in
+  `src/shared/utils/iconMap.ts` (18 were missing and rendered as blank circles);
+  `src/shared/utils/__tests__/iconMap.test.ts` fails when a new entry names one that is not.
+- **Org switcher** closes when an organisation is picked (`onSelect` instead of a click handler
+  that cancelled Radix's own select).
+- **HR tab memory.** `ModuleTabNav` takes an optional `moduleKey` for a strip that also links into
+  other modules; HR passes `/hr`, and `/hr` is a `ModuleLanding`.
+- **Sticky offset.** Eight layouts pinned their tab header with `lg:top-12`, a fixed guess at the
+  top bar's height that left the strip 8px under the bar; the header now follows `--shell-top`.
+- **Old shell removed:** `MainLayout`, `TopNavBar`, `UnifiedSidebar`, `GroupMegaMenu`,
+  `GroupNavPills` (nothing routed to them).
 
 ## Tests
 
@@ -75,4 +82,5 @@ any work showed; it is now about 95px.
 `src/shared/stores/__tests__/shellChromeStore.test.ts`,
 `src/core/components/layout/__tests__/{GroupMenu,TopBarCrumb,MobileTabBar,ModulesSheet}.test.tsx`,
 `src/core/components/navigation/__tests__/ModuleTabNav.test.tsx`,
-`src/core/components/notifications/__tests__/NotificationBell.test.tsx`.
+`src/core/components/notifications/__tests__/NotificationBell.test.tsx`,
+`src/shared/utils/__tests__/iconMap.test.ts`.

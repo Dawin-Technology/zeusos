@@ -48,7 +48,6 @@ export function PerformanceLayout() {
         subtitle="Reviews, Goals & Development"
         tabs={PERFORMANCE_TABS}
         accentColor="purple"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />

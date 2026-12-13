@@ -35,7 +35,6 @@ export function BillingLayout() {
         subtitle="Client invoices & inter-company settlement"
         tabs={BILLING_TABS}
         accentColor="green"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />

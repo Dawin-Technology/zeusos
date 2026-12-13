@@ -155,11 +155,10 @@ export function SoftSidebarRail({
                 return (
                   <DropdownMenuItem
                     key={sub.id}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      onSelectSubsidiary(sub);
-                    }}
+                    // `onSelect`, not a click handler that prevents default:
+                    // that also cancelled Radix's own select, so the menu
+                    // stayed open over the organisation just chosen.
+                    onSelect={() => onSelectSubsidiary(sub)}
                     className="gap-2.5 py-2"
                   >
                     <span
