@@ -7,7 +7,4 @@ export { Header, type HeaderProps } from './Header';
 export { ModuleNav, type ModuleNavProps, type NavItem } from './ModuleNav';
 export { Footer } from './Footer';
 
-export { UnifiedSidebar, type UnifiedSidebarProps } from './UnifiedSidebar';
-export { TopNavBar, type TopNavBarProps } from './TopNavBar';
 export { BreadcrumbNav } from './BreadcrumbNav';
-export { MainLayout, type MainLayoutProps } from './MainLayout';

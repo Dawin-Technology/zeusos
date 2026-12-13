@@ -140,6 +140,24 @@ describe('ModuleTabNav tab memory', () => {
   });
 });
 
+describe('ModuleTabNav with a named module', () => {
+  const HR_TABS: TabNavItem[] = [
+    { id: 'e', label: 'Employees', path: '/hr/employees' },
+    { id: 'l', label: 'Leave', path: '/hr/leave' },
+    { id: 'p', label: 'Performance', path: '/performance/reviews' },
+  ];
+
+  it('remembers a tab under the module even though the strip links elsewhere too', () => {
+    at('/hr/leave', <ModuleTabNav title="HR" tabs={HR_TABS} moduleKey="/hr" />);
+    expect(recallTab('ann', '/hr')).toBe('/hr/leave');
+  });
+
+  it('does not remember a tab that leads out of the module', () => {
+    at('/performance/reviews', <ModuleTabNav title="HR" tabs={HR_TABS} moduleKey="/hr" />);
+    expect(recallTab('ann', '/hr')).toBeUndefined();
+  });
+});
+
 describe('ModuleTabNav below desktop', () => {
   it('keeps its own title row, since the top bar has no crumb there', () => {
     desktop(false);

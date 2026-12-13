@@ -447,7 +447,7 @@ export const router = createBrowserRouter([
         path: 'hr',
         element: <PageWrapper><HRLayout /></PageWrapper>,
         children: [
-          { index: true,                     element: <Navigate to="employees" replace /> },
+          { index: true,                     element: <ModuleLanding moduleKey="/hr" fallback="/hr/employees" /> },
           { path: 'employees',               element: <EmployeeListPage /> },
           // Writing a record and all of leave are HR's (parent-org), like the rules.
           { path: 'employees/new',           element: <ParentOrgGuard><EmployeeCreatePage /></ParentOrgGuard> },

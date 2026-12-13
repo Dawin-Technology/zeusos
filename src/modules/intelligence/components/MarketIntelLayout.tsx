@@ -61,7 +61,6 @@ export function MarketIntelLayout() {
         subtitle="Competitive Analysis & Market Research"
         tabs={MARKET_INTEL_TABS}
         accentColor="cyan"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />

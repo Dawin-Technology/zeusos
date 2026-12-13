@@ -4,8 +4,8 @@
  * archived · not expired · not a muted module), so the number on the bell is
  * the number of unread rows the sheet shows.
  *
- * DawinOS carries this in its top bar; in ZeusOS the list existed but only the
- * retired MainLayout shell mounted it, so the live shell had no bell.
+ * DawinOS carries this in its top bar; in ZeusOS the list existed but nothing
+ * in the live shell opened it.
  */
 import { useMemo, useState } from 'react';
 import { Bell } from 'lucide-react';

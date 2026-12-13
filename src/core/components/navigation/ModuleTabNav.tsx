@@ -64,6 +64,13 @@ export interface ModuleTabNavProps {
   accentColor?: string;
   className?: string;
   rightContent?: React.ReactNode;
+  /**
+   * The module these tabs belong to, for tab memory, when it cannot be read
+   * off the tabs: a strip that also links into other modules (HR's tabs reach
+   * `/performance` and `/strategy`) shares no prefix. Only tabs under this
+   * path are remembered. Defaults to the prefix every tab shares.
+   */
+  moduleKey?: string;
 }
 
 /** The shell's desktop breakpoint: where the top bar (and its crumb) appears. */
@@ -91,6 +98,7 @@ export function ModuleTabNav({
   backLabel = 'Back',
   className,
   rightContent,
+  moduleKey: moduleKeyProp,
 }: ModuleTabNavProps) {
   const location = useLocation();
   const [scrolled, setScrolled] = useState(false);
@@ -172,11 +180,13 @@ export function ModuleTabNav({
   // matched.
   const { user } = useAuth();
   const rememberTab = useLastLocationStore((s) => s.rememberTab);
-  const moduleKey = moduleKeyForTabs(tabs);
+  const moduleKey = moduleKeyProp ?? moduleKeyForTabs(tabs);
   const activeTab = tabs.filter(isActive).sort((a, b) => b.path.length - a.path.length)[0];
   const activeAddress = activeTab ? tabAddress(activeTab) : null;
   useEffect(() => {
     if (!user?.uid || !moduleKey || !activeAddress) return;
+    // A tab that leads out of the module is not one of its places.
+    if (!activeAddress.split('?')[0].startsWith(`${moduleKey}/`)) return;
     rememberTab(user.uid, moduleKey, activeAddress);
   }, [user?.uid, moduleKey, activeAddress, rememberTab]);
 

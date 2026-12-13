@@ -44,7 +44,6 @@ export function ComplianceLayout() {
         subtitle="Document Management & Regulatory Compliance"
         tabs={COMPLIANCE_TABS}
         accentColor="green"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />
