@@ -14,3 +14,15 @@ export {
 } from './recordLabels';
 export type { LabelledRecordType, RecordLabel, LabelResolver } from './recordLabels';
 export { useRecordLabel } from './useRecordLabel';
+export { ModuleLanding } from './ModuleLanding';
+export {
+  moduleKeyForTabs,
+  navOwnsPath,
+  recallOrgPath,
+  recallTab,
+  resolveModuleLanding,
+  resolveOrgLanding,
+  resolveSidebarHref,
+  tabAddress,
+  useLastLocationStore,
+} from './lastLocation';

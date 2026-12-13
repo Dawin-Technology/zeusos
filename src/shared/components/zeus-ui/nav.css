@@ -1,0 +1,176 @@
+/* ============================================================
+   Navigation chrome hand-ported from DawinOS (see docs/NAVIGATION.md):
+   the module crumb and Group menu in the one-row top bar, the mega menu
+   panel, the tabs-only module header, the bell, and the phone's tab bar
+   and All-modules sheet. `.group-menu-btn` and the first three
+   `.topbar-crumb*` rules already live in shell.css.
+   ============================================================ */
+
+/* ---------- Module crumb ---------- */
+[data-skin="soft"] .topbar-crumb, .topbar-crumb { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: 2px; }
+.topbar-crumb-root,
+.topbar-crumb-parent { font-size: 12.5px; color: var(--fg-tertiary); white-space: nowrap; }
+.topbar-crumb-sep { flex: none; color: var(--fg-quaternary); }
+.topbar-crumb-title {
+  margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.2;
+  color: var(--fg-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.topbar-crumb-sub {
+  margin-left: 4px; font-size: 12px; color: var(--fg-tertiary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px;
+}
+.topbar-crumb-back {
+  display: grid; place-items: center; width: 24px; height: 24px; flex-shrink: 0;
+  border-radius: 6px; color: var(--fg-tertiary); transition: background 120ms, color 120ms;
+}
+.topbar-crumb-back:hover { background: var(--bg-sunken); color: var(--fg-primary); }
+@media (max-width: 1280px) {
+  .topbar-crumb-sub, .topbar-crumb-parent, .topbar-crumb-parent + .topbar-crumb-sep { display: none; }
+}
+
+/* ---------- Group menu button (open state comes from Radix) ---------- */
+.group-menu-btn { flex-shrink: 0; }
+.group-menu-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+[data-skin="soft"] .group-menu-btn[data-state="open"] { background: var(--fg-primary); color: var(--bg-surface); }
+
+/* ---------- Mega menu panel ---------- */
+.mega-menu {
+  background-color: var(--bg-surface);
+  border-color: var(--border-default);
+  border-radius: 18px;
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(20, 20, 22, 0.12));
+}
+.mega-menu-link.active { background-color: var(--accent-soft); }
+
+/* ---------- Bell ---------- */
+.topbar-bell {
+  position: relative; display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0;
+  border: 0; border-radius: 999px; background: transparent; color: var(--fg-secondary); cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+.topbar-bell:hover { background: var(--bg-sunken); color: var(--fg-primary); }
+.topbar-bell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.topbar-bell em {
+  position: absolute; top: -1px; right: -2px; min-width: 15px; height: 15px; padding: 0 4px;
+  border-radius: 8px; background: var(--zeus-red, var(--rag-red)); color: #fff;
+  font: 600 9.5px/15px var(--font-sans, inherit); font-style: normal; text-align: center;
+  border: 2px solid var(--bg-surface); box-sizing: content-box;
+}
+
+/* ---------- Module header (ModuleTabNav) ---------- */
+.module-header {
+  /* The page scrolls at the document under a sticky top bar, so the header
+     sticks below it (AppShell measures --shell-top). */
+  top: var(--shell-top, 0px);
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-default);
+  transition: box-shadow 200ms;
+}
+.module-header[data-scrolled="true"] { box-shadow: 0 2px 8px rgba(20, 20, 22, 0.04); }
+.module-tab-link { color: var(--fg-tertiary); border-bottom-color: transparent; }
+.module-tab-link:hover { color: var(--fg-primary); }
+.module-tab-link.active { color: var(--accent); border-bottom-color: var(--accent); }
+.module-tab-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.module-header-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 4px 0; }
+
+/* ---------- All-modules sheet ---------- */
+.msheet-scrim {
+  position: fixed; inset: 0; z-index: 160; background: rgba(10, 10, 12, 0.42);
+  animation: msheet-scrim-in 180ms ease-out;
+}
+.msheet {
+  position: fixed; z-index: 161; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 48px)); max-height: 82vh;
+  display: flex; flex-direction: column;
+  background: var(--bg-surface); color: var(--fg-primary);
+  border-radius: 24px; padding-bottom: 16px; box-shadow: var(--shadow-lg);
+  animation: msheet-up 240ms cubic-bezier(0.22, 0.61, 0.36, 1); outline: none;
+}
+.msheet-grab { display: none; width: 38px; height: 4px; border-radius: 2px; background: var(--fg-quaternary); margin: 8px auto 0; }
+.msheet-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px 4px 20px; }
+.msheet-head b { font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+.msheet-close {
+  display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 50%;
+  background: var(--bg-surface); color: var(--fg-secondary); box-shadow: var(--shadow-sm); cursor: pointer;
+}
+.msheet-close:hover { background: var(--bg-sunken); color: var(--fg-primary); }
+.msheet-body { overflow-y: auto; padding: 0 14px 12px; }
+.msheet-body h6 {
+  margin: 14px 6px 8px; font-size: 10px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-tertiary);
+}
+.msheet-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.msheet-tile {
+  display: grid; justify-items: center; align-content: start; gap: 6px; padding: 10px 2px;
+  border: 0; background: none; border-radius: 14px; color: var(--fg-secondary);
+  font-size: 11px; font-weight: 500; line-height: 1.2; text-align: center; min-height: 76px; text-decoration: none;
+}
+.msheet-tile i {
+  width: 46px; height: 46px; border-radius: 50%; background: var(--bg-app, var(--bg-sunken));
+  display: grid; place-items: center; color: var(--fg-primary); font-style: normal;
+}
+.msheet-tile.on { color: var(--fg-primary); }
+.msheet-tile.on i { background: var(--fg-primary); color: var(--bg-surface); }
+.msheet-tile:hover i { background: var(--bg-sunken); }
+.msheet-tile.on:hover i { background: var(--fg-primary); }
+.msheet-tile:active { background: var(--bg-sunken); }
+.msheet-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@keyframes msheet-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes msheet-up { from { transform: translate(-50%, calc(-50% + 40px)); opacity: 0.6; } to { transform: translate(-50%, -50%); opacity: 1; } }
+@keyframes msheet-up-phone { from { transform: translateY(40px); opacity: 0.6; } to { transform: none; opacity: 1; } }
+
+/* ---------- Phone tab bar ---------- */
+.mtabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 150;
+  display: grid; grid-template-columns: repeat(5, 1fr); align-items: start;
+  padding: 8px 6px calc(10px + env(safe-area-inset-bottom));
+  background: var(--bg-surface); border-radius: 22px 22px 0 0;
+  box-shadow: 0 -8px 24px -14px rgba(20, 20, 22, 0.25);
+}
+.mtab {
+  display: grid; justify-items: center; gap: 3px; border: 0; background: none;
+  color: var(--fg-tertiary); font-size: 10.5px; font-weight: 500; padding: 0; min-height: 48px;
+  text-decoration: none; cursor: pointer;
+}
+.mtab i {
+  position: relative; width: 48px; height: 32px; border-radius: 999px;
+  display: grid; place-items: center; font-style: normal; transition: background 140ms;
+}
+.mtab.on { color: var(--fg-primary); }
+.mtab.on i { background: var(--fg-primary); color: var(--bg-surface); }
+.mtab i em {
+  position: absolute; top: -2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--fg-primary); color: var(--bg-surface);
+  font: 600 9.5px/16px var(--font-sans, inherit); font-style: normal;
+  border: 2px solid var(--bg-surface); box-sizing: content-box; text-align: center;
+}
+.mtab i em.hot { background: var(--rag-red); color: #fff; }
+.mtab.fab { margin-top: -20px; }
+.mtab.fab i {
+  width: 52px; height: 52px; border-radius: 50%; background: var(--accent); color: #fff;
+  box-shadow: 0 8px 18px -6px color-mix(in oklab, var(--accent) 70%, transparent);
+}
+.mtab.fab.on i { background: var(--accent); color: #fff; outline: 3px solid var(--accent-soft); }
+.mtab:focus-visible { outline: none; }
+.mtab:focus-visible i { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- Phone (≤640): the tab bar replaces the drawer ---------- */
+@media (max-width: 640px) {
+  :root { --mtabbar-h: calc(76px + env(safe-area-inset-bottom)); }
+  .msheet {
+    left: 0; right: 0; top: auto; bottom: 0; transform: none; width: auto;
+    border-radius: 24px 24px 0 0; box-shadow: none;
+    /* The sheet is modal and covers the tab bar it was opened from. */
+    max-height: 86vh; padding-bottom: calc(12px + env(safe-area-inset-bottom));
+    animation-name: msheet-up-phone;
+  }
+  .msheet-grab { display: block; }
+  /* The canvas, the context rail and docked chats keep clear of the tab bar. */
+  .shell-main { padding-bottom: calc(var(--mtabbar-h) + 8px); }
+  .context-rail, .rail-scrim { bottom: var(--mtabbar-h); }
+  .cd-window, .cd-overflow { bottom: var(--mtabbar-h); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msheet, .msheet-scrim { animation: none; }
+}

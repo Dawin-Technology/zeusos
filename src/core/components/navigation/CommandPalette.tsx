@@ -64,6 +64,8 @@ interface CommandPaletteProps {
   organizationId?: string;
   /** Active subsidiary — limits which collections are queried. */
   subsidiaryId?: string;
+  /** Extra classes for the trigger: the top bar gives it a search field's width. */
+  triggerClassName?: string;
 }
 
 type PaletteMode = 'default' | 'pages' | 'deep-find';
@@ -85,6 +87,7 @@ export function CommandPalette({
   onSelect,
   organizationId,
   subsidiaryId,
+  triggerClassName,
 }: CommandPaletteProps) {
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<PaletteMode>('default');
@@ -367,11 +370,14 @@ export function CommandPalette({
           setMode('default');
           setOpen(true);
         }}
-        className="kbar-button flex items-center gap-2 px-3 py-1.5 text-sm text-muted-foreground bg-muted/50 hover:bg-muted rounded-lg border border-border/50 transition-colors"
+        className={cn(
+          'kbar-button flex items-center gap-2 px-3 py-1.5 text-sm text-muted-foreground bg-muted/50 hover:bg-muted rounded-lg border border-border/50 transition-colors',
+          triggerClassName,
+        )}
         data-testid="command-palette-trigger"
       >
         <Search className="h-4 w-4" />
-        <span className="hidden sm:inline">Search...</span>
+        <span className="hidden sm:inline flex-1 text-left truncate">Search...</span>
         <kbd className="kbd hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs bg-background rounded border">
           <Command className="h-3 w-3" />
           <span>K</span>

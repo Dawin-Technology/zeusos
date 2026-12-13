@@ -59,6 +59,11 @@ export interface SoftSidebarRailProps {
   onSignOut: () => void;
   onNavigate?: () => void;
   isDesktop: boolean;
+  /**
+   * Where an entry leads: the tab the person last used in that module, when
+   * there is one (lastLocation). Defaults to the entry's own href.
+   */
+  navTarget?: (item: NavItem) => string;
 }
 
 export function SoftSidebarRail({
@@ -76,6 +81,7 @@ export function SoftSidebarRail({
   onSignOut,
   onNavigate,
   isDesktop,
+  navTarget,
 }: SoftSidebarRailProps) {
   const location = useLocation();
   // Mobile: force expanded (drawer-style) so labels are always readable.
@@ -190,6 +196,7 @@ export function SoftSidebarRail({
                   <RailNavButton
                     key={item.id}
                     item={item}
+                    to={navTarget ? navTarget(item) : item.href}
                     active={isActive(item.href) || !!item.children?.some((c) => isActive(c.href))}
                     onClick={handleItemClick}
                     showTooltip={!effectivelyExpanded}
@@ -284,12 +291,13 @@ export function SoftSidebarRail({
 
 interface RailNavButtonProps {
   item: NavItem;
+  to: string;
   active: boolean;
   onClick: () => void;
   showTooltip: boolean;
 }
 
-function RailNavButton({ item, active, onClick, showTooltip }: RailNavButtonProps) {
+function RailNavButton({ item, to, active, onClick, showTooltip }: RailNavButtonProps) {
   const Icon = getIconByName(item.icon);
   const planned = (item as { status?: NavStatus }).status === 'planned';
   const label = item.label;
@@ -299,7 +307,7 @@ function RailNavButton({ item, active, onClick, showTooltip }: RailNavButtonProp
   // label sits inline, so we drop the tooltip to avoid double-labelling.
   const link = (
     <Link
-      to={item.href}
+      to={to}
       className={cn('zeus-rail-item', active && 'active')}
       data-testid={`nav-${item.id}`}
       onClick={onClick}

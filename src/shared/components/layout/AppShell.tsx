@@ -4,7 +4,7 @@
  * Enhanced with command palette and improved navigation UX
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -15,7 +15,6 @@ import {
   LucideIcon,
   Building2,
   Settings,
-  ChevronRight,
   Palette,
   Plus,
   Briefcase,
@@ -65,11 +64,23 @@ import { isParentOrgPrincipal as resolveIsParentOrgPrincipal } from '@/core/sett
 import type { SubsidiaryId } from '@/core/settings/types';
 import { useUserModules } from '@/hooks/useUserModules';
 import { AIIntelligenceMenu } from '@/modules/intelligence-layer/components/AIIntelligenceMenu';
+import { useMediaQuery } from '@/shared/hooks/useMediaQuery';
 import { cn } from '@/shared/lib/utils';
 import { useBranding } from '@/shared/hooks/useBranding';
 // WhatsApp + GChat modules removed in Phase 1.C — stub subscriptions.
 // TODO Phase 4: rebuild client comms (WhatsApp/Slack) for marketing-agency context.
-import { GroupNavPills } from '@/core/components/layout/GroupNavPills';
+import { GroupMenu } from '@/core/components/layout/GroupMenu';
+import { TopBarCrumb } from '@/core/components/layout/TopBarCrumb';
+import { MobileTabBar } from '@/core/components/layout/MobileTabBar';
+import { ModulesSheet, type ModulesSheetBlock } from '@/core/components/layout/ModulesSheet';
+import { NotificationBell } from '@/core/components/notifications/NotificationBell';
+import {
+  navOwnsPath,
+  recallOrgPath,
+  resolveOrgLanding,
+  resolveSidebarHref,
+  useLastLocationStore,
+} from '@/shared/navigation/lastLocation';
 import { PreferencesMenu } from '@/core/components/layout/PreferencesMenu';
 import { SoftSidebarRail, type SoftSidebarRailSection } from '@/core/components/layout/SoftSidebarRail';
 import { useGlobalShortcuts } from '@/shared/hooks/useGlobalShortcuts';
@@ -276,6 +287,7 @@ function AppShellFrame({ children }: AppShellProps) {
   const railInitialised = useRailStore((s) => s.initialised);
   const setRailOpen = useRailStore((s) => s.setOpen);
   const setRailSeg = useRailStore((s) => s.setSeg);
+  const railSeg = useRailStore((s) => s.seg);
   const applyRailFirstRun = useRailStore((s) => s.applyFirstRun);
   const railMode = useRailMode();
   const { collapseAll: collapseDock } = useChatDock();
@@ -348,8 +360,9 @@ function AppShellFrame({ children }: AppShellProps) {
     [user?.email, dawinUser],
   );
 
-  const mainNavItems = useMemo(() => {
-    const subId = (currentSubsidiary?.id ?? 'zeus-group') as SubsidiaryId;
+  // One builder for any organisation, so the org switch can ask what the
+  // TARGET organisation's sidebar will list before it decides where to land.
+  const buildNavFor = useCallback((subId: SubsidiaryId): NavItem[] => {
 
     // ADR-2026-05-25 §3.2 step 5 — three org-kind branches:
     //  • PARENT          parent-org admin on `zeus-group`
@@ -394,10 +407,12 @@ function AppShellFrame({ children }: AppShellProps) {
     allAccessibleModuleIds,
     isPrivileged,
     isParentOrgPrincipal,
-    currentSubsidiary?.id,
     user?.email,
     dawinUser,
   ]);
+
+  const currentOrgId = (currentSubsidiary?.id ?? 'zeus-group') as SubsidiaryId;
+  const mainNavItems = useMemo(() => buildNavFor(currentOrgId), [buildNavFor, currentOrgId]);
 
   // UI Refresh v3 — roadmap nav scope. 'deployed' hides `planned` items;
   // 'roadmap' (default) keeps them (rendered dimmed in renderNavItem). The
@@ -408,10 +423,23 @@ function AppShellFrame({ children }: AppShellProps) {
       (it) => ((it as { status?: NavStatus }).status ?? 'live') === 'live',
     );
   }, [mainNavItems, navScope]);
-  // Corporate modules filtered by access (header pills)
+  // Corporate modules filtered by access (the Group menu's columns)
   const corporateNavItems = useMemo(() => {
     return filterNavigationByAccess(CORPORATE_NAVIGATION, allAccessibleModuleIds, isPrivileged);
   }, [allAccessibleModuleIds, isPrivileged]);
+
+  // The Group menu: the shared services, then the AI Intelligence pages that
+  // stood beside them in the old Corporate row. Role-gated pages (Team
+  // Dashboard, Admin Console) are dropped for people without the role.
+  const groupMenuItems = useMemo(() => {
+    const role = dawinUser?.globalRole;
+    const allowed = (item: NavItem) =>
+      !item.roles || isPrivileged || (role ? item.roles.includes(role) : false);
+    const utility = filterNavigationByAccess(UTILITY_NAVIGATION, allAccessibleModuleIds, isPrivileged);
+    return [...corporateNavItems, ...utility]
+      .filter(allowed)
+      .map((item) => (item.children ? { ...item, children: item.children.filter(allowed) } : item));
+  }, [corporateNavItems, allAccessibleModuleIds, isPrivileged, dawinUser?.globalRole]);
 
   // Desktop: collapsed rail by default, toggle to expand. Mobile: always expanded (full drawer).
   const sidebarExpanded = isDesktop ? !sidebarCollapsed : true;
@@ -451,6 +479,16 @@ function AppShellFrame({ children }: AppShellProps) {
       return { id: section, label: SECTION_LABELS[section] ?? section, items };
     }).filter((s) => s.items.length > 0);
   }, [scopedNavItems]);
+
+  // A phone gets the bottom tab bar and the All-modules sheet instead of the
+  // hamburger drawer. The sheet's blocks are the sidebar's own sections plus
+  // the Group menu's modules, so it lists exactly what the desktop shell does.
+  const isPhone = useMediaQuery('(max-width: 640px)');
+  const [modulesOpen, setModulesOpen] = useState(false);
+  const sheetBlocks = useMemo<ModulesSheetBlock[]>(
+    () => [...railSections, { id: 'group', label: 'Group', items: groupMenuItems }],
+    [railSections, groupMenuItems],
+  );
 
   // Global G+letter shortcuts (Strategy/HR/Finance/Capital/Compliance/Market Intel)
   useGlobalShortcuts();
@@ -495,6 +533,32 @@ function AppShellFrame({ children }: AppShellProps) {
     if (href === '/' || href === '/dashboard') return location.pathname === href;
     return location.pathname === href || location.pathname.startsWith(href);
   };
+  /** The module the current route belongs to: itself or one of its pages. */
+  const isActiveItem = (item: NavItem) =>
+    isActive(item.href) || !!item.children?.some((child: NavItem) => isActive(child.href));
+
+  // Remember the last page worked on under each organisation, so switching
+  // away and back returns to it. Only pages the current sidebar lists are
+  // recorded: the dashboard, settings and the profile must not overwrite the
+  // place the work was left.
+  const rememberOrgPath = useLastLocationStore((s) => s.rememberOrgPath);
+  const rememberedTabs = useLastLocationStore((s) => (user?.uid ? s.byUser[user.uid]?.tabs : undefined));
+  // An org switch changes the organisation and the route in two separate
+  // renders; until both have landed, the pair on screen is a mix of the two
+  // (the old page under the new organisation) and must not be recorded.
+  const orgSwitchRef = React.useRef<{ to: string; fromKey: string } | null>(null);
+  useEffect(() => {
+    const pending = orgSwitchRef.current;
+    if (pending) {
+      if (currentOrgId !== pending.to || location.key === pending.fromKey) return;
+      orgSwitchRef.current = null;
+    }
+    if (!user?.uid || !navOwnsPath(mainNavItems, location.pathname)) return;
+    rememberOrgPath(user.uid, currentOrgId, `${location.pathname}${location.search}`);
+  }, [user?.uid, currentOrgId, mainNavItems, location.key, location.pathname, location.search, rememberOrgPath]);
+
+  /** A sidebar entry reopens the tab this person last used in that module. */
+  const navTarget = (item: NavItem) => resolveSidebarHref(item.href, rememberedTabs, location.pathname);
 
   // UI refresh — shell-level breadcrumb + org-chip framing.
   const isParentRoot =
@@ -516,9 +580,18 @@ function AppShellFrame({ children }: AppShellProps) {
   };
 
   const handleSubsidiarySwitch = (sub: typeof subsidiaries[0]) => {
+    if (sub.id === currentSubsidiary?.id) return;
+    orgSwitchRef.current = { to: sub.id, fromKey: location.key };
     setCurrentSubsidiary(sub);
-    // Use React Router navigation instead of full page reload
-    navigate('/');
+    // Land where this person last worked under that organisation, as long as
+    // its sidebar still lists the page; the first time, on its dashboard.
+    navigate(
+      resolveOrgLanding({
+        remembered: recallOrgPath(user?.uid, sub.id),
+        navItems: buildNavFor(sub.id as SubsidiaryId),
+        defaultPath: '/',
+      }),
+    );
   };
 
 
@@ -548,12 +621,15 @@ function AppShellFrame({ children }: AppShellProps) {
       <SearchIndexMount />
       <OfflineBanner />
 
-      {/* Desktop Header — UI Refresh v3 two-row layout (handoff README
-          §"Top bar, two rows"). Row 1: breadcrumb + search + icon cluster.
-          Row 2: corporate service pills. On lg+, left-padded to start at the
-          sidebar's right edge (sidebar: w-16 collapsed, w-60 expanded). */}
+      {/* Desktop top bar: ONE row (hand-ported from DawinOS). Group menu ·
+          module crumb · search · bell · rail door · quick-add · account.
+          The "Corporate" pill row that was its second line is the Group
+          menu's panel now, and the module title that was a row of its own
+          under the bar is the crumb. On lg+, left-padded to start at the
+          sidebar's right edge (rail: 72px collapsed, 232px expanded). */}
       <header
         ref={desktopHeaderRef}
+        data-testid="shell-topbar"
         className={cn(
           'hidden lg:flex sticky top-0 z-40 flex-col transition-shadow duration-200',
           'border-b border-[var(--border-default)] bg-[var(--bg-surface)]',
@@ -562,18 +638,12 @@ function AppShellFrame({ children }: AppShellProps) {
         )}
         style={{ boxShadow: 'inset 0 -2px 0 var(--zeus-red)' }}
       >
-        {/* Row 1 — breadcrumb · search · actions */}
-        <div className="flex h-14 items-center gap-3 pr-6">
-          {/* UI refresh — shell breadcrumb (root › active surface) */}
-          <div className="flex items-center gap-1.5 text-[13px] shrink-0 min-w-0 max-w-[280px]">
-            <span className="text-[var(--fg-tertiary)] truncate">{breadcrumbRoot}</span>
-            {activeNavLabel && (
-              <>
-                <ChevronRight className="h-3 w-3 text-[var(--fg-quaternary)] flex-none" />
-                <span className="font-semibold text-[var(--fg-primary)] truncate">{activeNavLabel}</span>
-              </>
-            )}
-          </div>
+        <div className="flex h-14 items-center gap-3 pr-6 min-w-0">
+          {/* Zeus Group's shared services as ONE menu. */}
+          <GroupMenu items={groupMenuItems} />
+
+          {/* Organisation › module title (published by ModuleTabNav). */}
+          <TopBarCrumb root={breadcrumbRoot} fallbackTitle={activeNavLabel} />
 
           <div className="flex-1" />
 
@@ -586,7 +656,13 @@ function AppShellFrame({ children }: AppShellProps) {
             onRemoveFavorite={removeFavorite}
             organizationId={(user as { organizationId?: string } | null)?.organizationId || 'default'}
             subsidiaryId={currentSubsidiary?.id}
+            // Wide enough to read as a search field, not an icon button. From
+            // 1280px it holds its width and the crumb's subtitle truncates.
+            triggerClassName="w-[240px] min-w-[160px] shrink xl:w-[320px] xl:shrink-0 2xl:w-[400px]"
           />
+
+          {/* In-app notices (`notifications`): see NotificationBell. */}
+          <NotificationBell />
 
           {/* The context rail's door: what needs you. */}
           <RailTrigger unread={totalMessagingUnread} />
@@ -678,25 +754,7 @@ function AppShellFrame({ children }: AppShellProps) {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-
-        {/* Row 2 — corporate service pills: "CORPORATE" label · module pills ·
-            divider · AI Intelligence · (parent only) right-aligned Admin.
-            Org switcher + account menu live in the sidebar (chip + footer). */}
-        <div className="flex items-center gap-1 pr-6 pb-2 overflow-x-auto">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--fg-quaternary)] mr-1.5 flex-none">
-            Corporate
-          </span>
-          <GroupNavPills items={corporateNavItems} />
-          <span className="self-stretch w-px bg-[var(--border-subtle)] mx-1.5 my-1" />
-          <GroupNavPills items={UTILITY_NAVIGATION} />
-          {isParentRoot && adminNavItems.length > 0 && (
-            <div className="ml-auto flex-none">
-              <GroupNavPills items={ADMIN_NAVIGATION} />
-            </div>
-          )}
-        </div>
       </header>
-
       {/* Mobile Header */}
       <header
         ref={mobileHeaderRef}
@@ -706,9 +764,12 @@ function AppShellFrame({ children }: AppShellProps) {
         )}
         style={{ boxShadow: 'inset 0 -2px 0 var(--zeus-red)' }}
       >
-        <Button variant="ghost" size="icon" onClick={toggleSidebar}>
-          {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </Button>
+        {/* A phone has the tab bar's Modules tab instead of a drawer. */}
+        {!isPhone && (
+          <Button variant="ghost" size="icon" onClick={toggleSidebar} aria-label="Menu" data-testid="mobile-nav-toggle">
+            {sidebarOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </Button>
+        )}
         <div className="flex-1">
           <CommandPalette
             items={commandItems}
@@ -726,28 +787,32 @@ function AppShellFrame({ children }: AppShellProps) {
             }}
           />
         </div>
-        {/* AI Intelligence + Tasks - Mobile */}
-        <AIIntelligenceMenu />
-        <RailTrigger unread={totalMessagingUnread} />
+        <NotificationBell />
+        {/* On a phone the tab bar carries Approve / Ask / Inbox (the rail) and
+            Modules (which lists the Group services), so these doors go. */}
+        {!isPhone && <AIIntelligenceMenu />}
+        {!isPhone && <RailTrigger unread={totalMessagingUnread} />}
 
-        {/* Zeus Group dropdown for mobile */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon">
-              {branding.logoUrl ? (
-                <img src={branding.logoUrl} alt="Logo" className="h-8 w-8 object-contain" />
-              ) : (
-                <Building2 className="h-5 w-5" />
-              )}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
-              Zeus Group Services
-            </div>
-            {corporateNavItems.map(renderCorporateMenuItem)}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* Zeus Group services (tablet; a phone finds them under Modules) */}
+        {!isPhone && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label="Zeus Group services">
+                {branding.logoUrl ? (
+                  <img src={branding.logoUrl} alt="" className="h-8 w-8 object-contain" />
+                ) : (
+                  <Building2 className="h-5 w-5" />
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">
+                Zeus Group Services
+              </div>
+              {groupMenuItems.map(renderCorporateMenuItem)}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon">
@@ -858,6 +923,7 @@ function AppShellFrame({ children }: AppShellProps) {
           adminEnabled={adminNavItems.length > 0}
           onSignOut={signOut}
           isDesktop={isDesktop}
+          navTarget={navTarget}
         />
 
         {/* Main Content. lg:ml-* offsets for the fixed 72px rail
@@ -865,7 +931,8 @@ function AppShellFrame({ children }: AppShellProps) {
             scrim; no separate overlay here. */}
         <main
           className={cn(
-            'flex-1 min-w-0',
+            // `shell-main` is nav.css's hook: on a phone it keeps clear of the tab bar.
+            'shell-main flex-1 min-w-0',
             sidebarExpanded ? 'lg:ml-[232px]' : 'lg:ml-[72px]'
           )}
           style={railOpen && railMode === 'push' ? { marginRight: 'var(--rail-w)' } : undefined}
@@ -893,6 +960,35 @@ function AppShellFrame({ children }: AppShellProps) {
       {/* Docked chat windows. No launcher of their own: the rail's Messages
           segment opens them, and they keep clear of the lane the rail holds. */}
       <ChatDock onBrowseAll={() => setRailSeg('messages')} reservedRight={dockReservedRight(railOpen)} />
+
+      {/* A phone's primary navigation: five tabs along the bottom edge. Approve,
+          Ask and Inbox are the context rail's own segments, not new surfaces. */}
+      {isPhone && (
+        <MobileTabBar
+          actions={actionQueue.visible.length}
+          blocking={actionQueue.blockingCount > 0}
+          unread={totalMessagingUnread}
+          railSeg={railOpen ? railSeg : null}
+          modulesOpen={modulesOpen}
+          onHome={() => setRailOpen(false)}
+          onApprove={() => setRailSeg('actions')}
+          onAsk={() => setRailSeg('ask')}
+          onInbox={() => setRailSeg('messages')}
+          onModules={() => {
+            setRailOpen(false);
+            setModulesOpen(true);
+          }}
+        />
+      )}
+
+      {/* Every module as a tile: the tab bar's Modules tab. */}
+      <ModulesSheet
+        open={modulesOpen}
+        onOpenChange={setModulesOpen}
+        blocks={sheetBlocks}
+        isActiveItem={isActiveItem}
+        navTarget={navTarget}
+      />
 
       {/* Toast bus + optimistic-write failure reporter (shared/components/feedback). */}
       <ToastHost />
