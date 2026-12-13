@@ -22,6 +22,7 @@ import {
   payAllSubBatches,
   cancelAllSubBatches,
 } from '../services/monthly-payroll-run.service';
+import type { BulkResult } from '../services/monthly-payroll-run.service';
 import type {
   MonthlyPayrollRun,
   CreateMonthlyPayrollRunInput,
@@ -71,11 +72,11 @@ interface UseMonthlyPayrollRunReturn {
   loading: boolean;
   error: string | null;
   refetch: () => Promise<void>;
-  calculateAll: () => Promise<void>;
-  submitAll: () => Promise<void>;
-  approveAll: (level: 'hr' | 'finance' | 'ceo', comments?: string) => Promise<void>;
-  payAll: () => Promise<void>;
-  cancelAll: (reason?: string) => Promise<void>;
+  calculateAll: () => Promise<BulkResult | undefined>;
+  submitAll: () => Promise<BulkResult | undefined>;
+  approveAll: (level: 'hr' | 'finance' | 'ceo', comments?: string) => Promise<BulkResult | undefined>;
+  payAll: () => Promise<BulkResult | undefined>;
+  cancelAll: (reason?: string) => Promise<BulkResult | undefined>;
 }
 
 export function useMonthlyPayrollRun(runId: string | undefined): UseMonthlyPayrollRunReturn {
@@ -100,12 +101,17 @@ export function useMonthlyPayrollRun(runId: string | undefined): UseMonthlyPayro
 
   useEffect(() => { fetch(); }, [fetch]);
 
-  const refreshAfter = async (op: () => Promise<unknown>) => {
-    if (!runId) return;
+  // Runs a bulk action, refreshes aggregates + the cached run, and
+  // RETURNS the BulkResult so callers can tell the user what actually
+  // happened — "attempted 0" is a real outcome (nothing was in an
+  // eligible status), not a success to swallow silently.
+  const refreshAfter = async (op: () => Promise<BulkResult>): Promise<BulkResult | undefined> => {
+    if (!runId) return undefined;
     try {
-      await op();
+      const result = await op();
       await recomputeAggregates(runId);
       await fetch();
+      return result;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Bulk action failed');
       throw e;

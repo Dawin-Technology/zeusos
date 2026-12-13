@@ -8,16 +8,13 @@ import {
   doc,
   getDoc,
   getDocs,
-  addDoc,
-  updateDoc,
-  deleteDoc,
   query,
   where,
   orderBy,
-  Timestamp,
-  writeBatch,
+  Timestamp
 } from 'firebase/firestore';
 import { db } from '@/core/services/firebase';
+import { withTimeout } from '@/shared/utils/withTimeout';
 import {
   AttendanceRecord,
   AttendanceStatus,
@@ -36,12 +33,38 @@ import {
   OvertimeFilters,
   PayrollPeriodSummary,
 } from '../types/payroll-records.types';
+import { addDoc, updateDoc, deleteDoc, writeBatch } from '@/shared/services/firebase/firestore-writes';
+import { getScheduledWorkingDaysInMonth, type ScheduleLike } from '../../utils/work-schedule.utils';
+import { oneTimeDeductionPeriod } from '../utils/oneTimeDeductionPeriod';
+
+/** The current calendar month as YYYY-MM. */
+function currentPeriod(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
 
 // Collection names
 const ATTENDANCE_COLLECTION = 'attendance';
 const ADVANCES_COLLECTION = 'salaryAdvances';
 const OVERTIME_COLLECTION = 'overtime';
 const OTHER_DEDUCTIONS_COLLECTION = 'employeeDeductions';
+
+// Firestore writes resolve only once the backend ACKs the write. On the
+// degraded / long-polling connections many of our users sit behind that ACK
+// can be very slow or never arrive, leaving a form's `await` pending forever
+// (e.g. "can't edit an advance — Save spins forever"). These thin wrappers
+// race every write against a deadline so a hang becomes a catchable error the
+// UI can surface instead of an infinite spinner. The local write is still
+// queued and syncs when connectivity returns (idempotent updates are safe).
+// Mirrors the fix already applied to customer / inventory / generic writes.
+const wAdd = ((coll: Parameters<typeof addDoc>[0], data: Parameters<typeof addDoc>[1]) =>
+  withTimeout(addDoc(coll, data), 'Save')) as typeof addDoc;
+const wUpdate = ((ref: unknown, ...rest: unknown[]) =>
+  withTimeout((updateDoc as (...a: unknown[]) => Promise<void>)(ref, ...rest), 'Save')) as typeof updateDoc;
+const wDelete = ((ref: Parameters<typeof deleteDoc>[0]) =>
+  withTimeout(deleteDoc(ref), 'Delete')) as typeof deleteDoc;
+const wCommit = (batch: ReturnType<typeof writeBatch>) =>
+  withTimeout(batch.commit(), 'Save');
 
 // ============================================================================
 // ATTENDANCE SERVICE
@@ -70,7 +93,7 @@ export const attendanceService = {
       createdAt: Timestamp.now(),
     };
 
-    const docRef = await addDoc(collection(db, ATTENDANCE_COLLECTION), record);
+    const docRef = await wAdd(collection(db, ATTENDANCE_COLLECTION), record);
     return { id: docRef.id, ...record } as AttendanceRecord;
   },
 
@@ -102,7 +125,7 @@ export const attendanceService = {
       count++;
     }
 
-    await batch.commit();
+    await wCommit(batch);
     return count;
   },
 
@@ -174,7 +197,7 @@ export const attendanceService = {
         }
       }
 
-      await batch.commit();
+      await wCommit(batch);
     }
 
     return { created, updated };
@@ -195,14 +218,14 @@ export const attendanceService = {
       updateData.hoursWorked = calculateHoursWorked(updates.checkInTime, updates.checkOutTime);
     }
 
-    await updateDoc(docRef, updateData);
+    await wUpdate(docRef, updateData);
   },
 
   /**
    * Delete attendance record
    */
   async delete(id: string): Promise<void> {
-    await deleteDoc(doc(db, ATTENDANCE_COLLECTION, id));
+    await wDelete(doc(db, ATTENDANCE_COLLECTION, id));
   },
 
   /**
@@ -227,7 +250,7 @@ export const attendanceService = {
 
     q = query(q, orderBy('date', 'desc'));
 
-    const snapshot = await getDocs(q);
+    const snapshot = await withTimeout(getDocs(q), 'Load');
     return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as AttendanceRecord));
   },
 
@@ -243,9 +266,16 @@ export const attendanceService = {
   },
 
   /**
-   * Calculate attendance summary for an employee
+   * Calculate attendance summary for an employee. Pass the employee's
+   * work schedule so Saturday counts (as a half day) for six-day staff;
+   * without it the Mon–Fri office default applies.
    */
-  async getEmployeeSummary(employeeId: string, employeeName: string, period: string): Promise<AttendanceSummary> {
+  async getEmployeeSummary(
+    employeeId: string,
+    employeeName: string,
+    period: string,
+    schedule?: ScheduleLike,
+  ): Promise<AttendanceSummary> {
     const records = await this.getRecords({
       employeeId,
       startDate: `${period}-01`,
@@ -254,16 +284,9 @@ export const attendanceService = {
 
     const [year, month] = period.split('-').map(Number);
     const totalDays = new Date(year, month, 0).getDate();
-    
-    // Calculate working days (excluding weekends)
-    let workingDays = 0;
-    for (let day = 1; day <= totalDays; day++) {
-      const date = new Date(year, month - 1, day);
-      const dayOfWeek = date.getDay();
-      if (dayOfWeek !== 0 && dayOfWeek !== 6) {
-        workingDays++;
-      }
-    }
+
+    // Weighted working days from the employee's schedule (half days = 0.5).
+    const workingDays = getScheduledWorkingDaysInMonth(schedule, year, month);
 
     const summary: AttendanceSummary = {
       employeeId,
@@ -328,7 +351,7 @@ export const advanceService = {
       ...(input.notes ? { notes: input.notes } : {}),
     };
 
-    const docRef = await addDoc(collection(db, ADVANCES_COLLECTION), advance);
+    const docRef = await wAdd(collection(db, ADVANCES_COLLECTION), advance);
     return { id: docRef.id, ...advance } as SalaryAdvance;
   },
 
@@ -338,7 +361,7 @@ export const advanceService = {
   async approve(input: ApproveAdvanceInput, approvedBy: string): Promise<void> {
     const docRef = doc(db, ADVANCES_COLLECTION, input.advanceId);
     
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       status: input.approved ? 'approved' : 'rejected',
       approvedBy,
       approvedAt: Timestamp.now(),
@@ -357,7 +380,7 @@ export const advanceService = {
       ? Timestamp.fromDate(new Date(input.disbursedAt))
       : Timestamp.now();
 
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       status: 'disbursed',
       disbursedBy,
       disbursedAt,
@@ -377,7 +400,7 @@ export const advanceService = {
    */
   async update(advanceId: string, patch: import('../types/payroll-records.types').UpdateAdvanceInput, updatedBy: string): Promise<void> {
     const docRef = doc(db, ADVANCES_COLLECTION, advanceId);
-    const docSnap = await getDoc(docRef);
+    const docSnap = await withTimeout(getDoc(docRef), 'Load');
     if (!docSnap.exists()) throw new Error('Advance not found');
     const current = docSnap.data() as SalaryAdvance;
 
@@ -411,7 +434,7 @@ export const advanceService = {
       updates.balanceRemaining = Math.max(0, nextAmount - current.totalRecovered);
     }
 
-    await updateDoc(docRef, updates);
+    await wUpdate(docRef, updates);
   },
 
   /**
@@ -422,7 +445,7 @@ export const advanceService = {
    */
   async reverseRecovery(advanceId: string, payrollId: string): Promise<void> {
     const docRef = doc(db, ADVANCES_COLLECTION, advanceId);
-    const docSnap = await getDoc(docRef);
+    const docSnap = await withTimeout(getDoc(docRef), 'Load');
     if (!docSnap.exists()) return;
 
     const advance = docSnap.data() as SalaryAdvance;
@@ -437,7 +460,7 @@ export const advanceService = {
       ? remainingHistory[remainingHistory.length - 1].month
       : undefined;
 
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       totalRecovered: newTotalRecovered,
       balanceRemaining: newBalance,
       lastRecoveryMonth: lastMonth ?? null,
@@ -452,13 +475,72 @@ export const advanceService = {
   },
 
   /**
+   * Record a recovery that happened OUTSIDE a payroll run — Finance deducted
+   * it on a hand-prepared sheet, the employee repaid in cash, or an old
+   * month was paid before the advance existed in the system.
+   *
+   * Without this, an advance entered after its month's batch was calculated
+   * kept its full balance and was swept into the NEXT batch: the September
+   * 2026 run recovered four August advances a second time. The entry is
+   * marked `source: 'manual'` with who recorded it and why, so a regenerated
+   * batch never reverses it (reversal is keyed by payrollId, which a manual
+   * entry does not carry) and the schedule shows where the money came from.
+   */
+  async recordManualRecovery(
+    advanceId: string,
+    input: { amount: number; month: string; reference?: string; note?: string },
+    recordedBy: string,
+  ): Promise<void> {
+    const amount = Math.round(Number(input.amount) || 0);
+    if (amount <= 0) throw new Error('Recovery amount must be greater than zero');
+    if (!/^\d{4}-\d{2}$/.test(input.month)) throw new Error('Recovery month must be YYYY-MM');
+
+    const docRef = doc(db, ADVANCES_COLLECTION, advanceId);
+    const docSnap = await withTimeout(getDoc(docRef), 'Load');
+    if (!docSnap.exists()) throw new Error('Advance not found');
+
+    const advance = docSnap.data() as SalaryAdvance;
+    if (!['disbursed', 'partially_recovered'].includes(advance.status)) {
+      throw new Error(`Cannot record a recovery on a ${advance.status} advance`);
+    }
+    const balance = Math.max(0, advance.amount - (advance.totalRecovered || 0));
+    if (amount > balance) {
+      throw new Error(`Recovery of ${amount.toLocaleString()} exceeds the outstanding balance of ${balance.toLocaleString()}`);
+    }
+
+    const history = advance.recoveryHistory || [];
+    const newTotalRecovered = (advance.totalRecovered || 0) + amount;
+    const newBalance = Math.max(0, advance.amount - newTotalRecovered);
+
+    await wUpdate(docRef, {
+      totalRecovered: newTotalRecovered,
+      balanceRemaining: newBalance,
+      lastRecoveryMonth: input.month,
+      status: newBalance <= 0 ? 'fully_recovered' : 'partially_recovered',
+      recoveryHistory: [
+        ...history,
+        {
+          month: input.month,
+          amount,
+          source: 'manual' as const,
+          recordedBy,
+          date: Timestamp.now(),
+          ...(input.reference?.trim() ? { reference: input.reference.trim() } : {}),
+          ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+        },
+      ],
+      updatedAt: Timestamp.now(),
+    });
+  },
+
+  /**
    * Record a recovery payment. Idempotent on payrollId — re-marking the
    * same payroll paid (e.g. after regenerate) is a no-op so we never
    * double-decrement the balance.
    */
   async recordRecovery(advanceId: string, amount: number, month: string, payrollId?: string): Promise<void> {
     const docRef = doc(db, ADVANCES_COLLECTION, advanceId);
-    const docSnap = await getDoc(docRef);
+    const docSnap = await withTimeout(getDoc(docRef), 'Load');
 
     if (!docSnap.exists()) {
       throw new Error('Advance not found');
@@ -482,7 +564,7 @@ export const advanceService = {
       date: Timestamp.now(),
     };
 
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       totalRecovered: newTotalRecovered,
       balanceRemaining: newBalance,
       lastRecoveryMonth: month,
@@ -507,7 +589,7 @@ export const advanceService = {
 
     q = query(q, orderBy('createdAt', 'desc'));
 
-    const snapshot = await getDocs(q);
+    const snapshot = await withTimeout(getDocs(q), 'Load');
     return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SalaryAdvance));
   },
 
@@ -521,7 +603,7 @@ export const advanceService = {
       where('recoveryStartMonth', '<=', period)
     );
 
-    const snapshot = await getDocs(q);
+    const snapshot = await withTimeout(getDocs(q), 'Load');
     return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as SalaryAdvance));
   },
 
@@ -529,7 +611,7 @@ export const advanceService = {
    * Hard-delete an advance. Firestore rules gate this to Admin only.
    */
   async delete(advanceId: string): Promise<void> {
-    await deleteDoc(doc(db, ADVANCES_COLLECTION, advanceId));
+    await wDelete(doc(db, ADVANCES_COLLECTION, advanceId));
   },
 
   /**
@@ -567,6 +649,9 @@ export const otherDeductionsService = {
     createdBy: string,
   ): Promise<import('../types/payroll-records.types').EmployeeDeduction> {
     const totalAmount = input.schedule === 'installments' ? Number(input.totalAmount || 0) : undefined;
+    const oneTimePeriod = input.schedule === 'one_time'
+      ? oneTimeDeductionPeriod(input) ?? currentPeriod()
+      : undefined;
 
     const record: Omit<import('../types/payroll-records.types').EmployeeDeduction, 'id'> = {
       employeeId: input.employeeId,
@@ -582,14 +667,16 @@ export const otherDeductionsService = {
       status: 'pending',
       createdBy,
       createdAt: Timestamp.now(),
-      ...(input.effectivePeriod ? { effectivePeriod: input.effectivePeriod } : {}),
+      // A one-time deduction MUST name its month — saved without one it
+      // is never applied and never reported (August 2026's penalties).
+      ...(oneTimePeriod ? { effectivePeriod: oneTimePeriod } : input.effectivePeriod ? { effectivePeriod: input.effectivePeriod } : {}),
       ...(input.startMonth ? { startMonth: input.startMonth } : {}),
       ...(input.endMonth ? { endMonth: input.endMonth } : {}),
       ...(input.reason ? { reason: input.reason } : {}),
       ...(totalAmount ? { totalAmount, totalRecovered: 0, balanceRemaining: totalAmount } : {}),
     };
 
-    const docRef = await addDoc(collection(db, OTHER_DEDUCTIONS_COLLECTION), record);
+    const docRef = await wAdd(collection(db, OTHER_DEDUCTIONS_COLLECTION), record);
     return { id: docRef.id, ...record } as import('../types/payroll-records.types').EmployeeDeduction;
   },
 
@@ -607,6 +694,9 @@ export const otherDeductionsService = {
   ): Promise<import('../types/payroll-records.types').EmployeeDeduction[]> {
     if (employees.length === 0) return [];
     const totalAmount = input.schedule === 'installments' ? Number(input.totalAmount || 0) : undefined;
+    const oneTimePeriod = input.schedule === 'one_time'
+      ? oneTimeDeductionPeriod(input) ?? currentPeriod()
+      : undefined;
     const batch = writeBatch(db);
     const now = Timestamp.now();
     const created: import('../types/payroll-records.types').EmployeeDeduction[] = [];
@@ -624,7 +714,7 @@ export const otherDeductionsService = {
         status: 'pending',
         createdBy,
         createdAt: now,
-        ...(input.effectivePeriod ? { effectivePeriod: input.effectivePeriod } : {}),
+        ...(oneTimePeriod ? { effectivePeriod: oneTimePeriod } : input.effectivePeriod ? { effectivePeriod: input.effectivePeriod } : {}),
         ...(input.startMonth ? { startMonth: input.startMonth } : {}),
         ...(input.endMonth ? { endMonth: input.endMonth } : {}),
         ...(input.reason ? { reason: input.reason } : {}),
@@ -634,7 +724,7 @@ export const otherDeductionsService = {
       created.push({ id: ref.id, ...record } as import('../types/payroll-records.types').EmployeeDeduction);
     }
 
-    await batch.commit();
+    await wCommit(batch);
     return created;
   },
 
@@ -644,7 +734,7 @@ export const otherDeductionsService = {
     updatedBy: string,
   ): Promise<void> {
     const ref = doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId);
-    const snap = await getDoc(ref);
+    const snap = await withTimeout(getDoc(ref), 'Load');
     if (!snap.exists()) throw new Error('Deduction not found');
     const current = snap.data() as import('../types/payroll-records.types').EmployeeDeduction;
 
@@ -668,11 +758,11 @@ export const otherDeductionsService = {
     if (patch.reason !== undefined) updates.reason = patch.reason;
     if (patch.status !== undefined) updates.status = patch.status;
 
-    await updateDoc(ref, updates);
+    await wUpdate(ref, updates);
   },
 
   async cancel(deductionId: string, cancelledBy: string): Promise<void> {
-    await updateDoc(doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId), {
+    await wUpdate(doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId), {
       status: 'cancelled',
       updatedBy: cancelledBy,
       updatedAt: Timestamp.now(),
@@ -686,14 +776,14 @@ export const otherDeductionsService = {
    */
   async activate(deductionId: string, activatedBy: string): Promise<void> {
     const ref = doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId);
-    const snap = await getDoc(ref);
+    const snap = await withTimeout(getDoc(ref), 'Load');
     if (!snap.exists()) throw new Error('Deduction not found');
     const current = snap.data() as import('../types/payroll-records.types').EmployeeDeduction;
     if (current.status === 'active') return;
     if (current.status !== 'pending') {
       throw new Error(`Cannot activate a deduction with status: ${current.status}`);
     }
-    await updateDoc(ref, {
+    await wUpdate(ref, {
       status: 'active',
       updatedBy: activatedBy,
       updatedAt: Timestamp.now(),
@@ -704,7 +794,7 @@ export const otherDeductionsService = {
    * Hard-delete a deduction. Firestore rules gate this to Admin only.
    */
   async delete(deductionId: string): Promise<void> {
-    await deleteDoc(doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId));
+    await wDelete(doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId));
   },
 
   async list(filters?: { employeeId?: string; status?: import('../types/payroll-records.types').OtherDeductionStatus }): Promise<import('../types/payroll-records.types').EmployeeDeduction[]> {
@@ -712,7 +802,7 @@ export const otherDeductionsService = {
     if (filters?.employeeId) q = query(q, where('employeeId', '==', filters.employeeId));
     if (filters?.status) q = query(q, where('status', '==', filters.status));
     q = query(q, orderBy('createdAt', 'desc'));
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocs(q), 'Load');
     return snap.docs.map(d => ({ id: d.id, ...d.data() } as import('../types/payroll-records.types').EmployeeDeduction));
   },
 
@@ -724,7 +814,7 @@ export const otherDeductionsService = {
    */
   async reverseRecovery(deductionId: string, payrollId: string): Promise<void> {
     const docRef = doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId);
-    const docSnap = await getDoc(docRef);
+    const docSnap = await withTimeout(getDoc(docRef), 'Load');
     if (!docSnap.exists()) return;
 
     const ded = docSnap.data() as import('../types/payroll-records.types').EmployeeDeduction;
@@ -739,7 +829,7 @@ export const otherDeductionsService = {
     const totalAmount = ded.totalAmount || 0;
     const newBalance = Math.max(0, totalAmount - newTotalRecovered);
 
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       totalRecovered: newTotalRecovered,
       balanceRemaining: newBalance,
       recoveryHistory: remainingHistory,
@@ -757,7 +847,7 @@ export const otherDeductionsService = {
    */
   async recordRecovery(deductionId: string, amount: number, month: string, payrollId?: string): Promise<void> {
     const docRef = doc(db, OTHER_DEDUCTIONS_COLLECTION, deductionId);
-    const docSnap = await getDoc(docRef);
+    const docSnap = await withTimeout(getDoc(docRef), 'Load');
     if (!docSnap.exists()) return;
 
     const ded = docSnap.data() as import('../types/payroll-records.types').EmployeeDeduction;
@@ -772,7 +862,7 @@ export const otherDeductionsService = {
     const totalAmount = ded.totalAmount || 0;
     const newBalance = Math.max(0, totalAmount - newTotalRecovered);
 
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       totalRecovered: newTotalRecovered,
       balanceRemaining: newBalance,
       recoveryHistory: [...history, { month, amount, payrollId, date: Timestamp.now() }],
@@ -817,7 +907,7 @@ export const overtimeService = {
       notes: input.notes,
     };
 
-    const docRef = await addDoc(collection(db, OVERTIME_COLLECTION), entry);
+    const docRef = await wAdd(collection(db, OVERTIME_COLLECTION), entry);
     return { id: docRef.id, ...entry } as OvertimeEntry;
   },
 
@@ -827,7 +917,7 @@ export const overtimeService = {
   async approve(input: ApproveOvertimeInput, approvedBy: string): Promise<void> {
     const docRef = doc(db, OVERTIME_COLLECTION, input.overtimeId);
     
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       status: input.approved ? 'approved' : 'rejected',
       approvedBy,
       approvedAt: Timestamp.now(),
@@ -858,7 +948,7 @@ export const overtimeService = {
     updatedBy: string,
   ): Promise<void> {
     const ref = doc(db, OVERTIME_COLLECTION, overtimeId);
-    const snap = await getDoc(ref);
+    const snap = await withTimeout(getDoc(ref), 'Load');
     if (!snap.exists()) throw new Error('Overtime entry not found');
     const current = snap.data() as OvertimeEntry;
 
@@ -894,7 +984,7 @@ export const overtimeService = {
       updates.amount = nextHours * nextRate * multiplier;
     }
 
-    await updateDoc(ref, updates);
+    await wUpdate(ref, updates);
   },
 
   /**
@@ -903,7 +993,7 @@ export const overtimeService = {
   async markProcessed(overtimeId: string, payrollPeriod: string): Promise<void> {
     const docRef = doc(db, OVERTIME_COLLECTION, overtimeId);
     
-    await updateDoc(docRef, {
+    await wUpdate(docRef, {
       status: 'processed',
       payrollPeriod,
       processedAt: Timestamp.now(),
@@ -932,7 +1022,7 @@ export const overtimeService = {
 
     q = query(q, orderBy('date', 'desc'));
 
-    const snapshot = await getDocs(q);
+    const snapshot = await withTimeout(getDocs(q), 'Load');
     return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as OvertimeEntry));
   },
 
@@ -956,7 +1046,7 @@ export const overtimeService = {
       orderBy('date', 'desc'),
     );
 
-    const snapshot = await getDocs(q);
+    const snapshot = await withTimeout(getDocs(q), 'Load');
     return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() } as OvertimeEntry));
   },
 

@@ -46,10 +46,22 @@ import {
 } from '@/core/components/ui/table';
 import { useOvertime } from '../hooks/usePayrollRecords';
 import type { OvertimeType, OvertimeStatus, CreateOvertimeInput, OvertimeEntry } from '../types/payroll-records.types';
+import type { WorkSchedule } from '../../types/employee.types';
+import {
+  getBaselineHourlyRate,
+  getWeeklyHours,
+  getMonthlyWorkingHours,
+  isOvertimeEligible,
+} from '../../utils/work-schedule.utils';
 
 interface OvertimeTabProps {
   period: string;
-  employees: Array<{ id: string; fullName: string; customFields?: Record<string, any> }>;
+  employees: Array<{
+    id: string;
+    fullName: string;
+    workSchedule?: WorkSchedule;
+    customFields?: Record<string, any>;
+  }>;
 }
 
 const TYPE_CONFIG: Record<OvertimeType, { label: string; multiplier: string; icon: React.ReactNode }> = {
@@ -118,20 +130,33 @@ export function OvertimeTab({ period, employees }: OvertimeTabProps) {
     };
   }, [entries]);
 
-  // Calculate hourly rate for an employee (basic salary / 208 hours per month)
+  // Baseline hourly rate from the employee's actual schedule:
+  // basicSalary / (weeklyHours × 52 ÷ 12). Office (40h/wk) ≈ 173.3h/month,
+  // a six-day schedule (45h/wk, Sat half day) = 195h/month. Returns 0 when no basic
+  // salary is set — we refuse to record overtime rather than invent a rate.
   const getHourlyRate = (employeeId: string): number => {
     const emp = employees.find(e => e.id === employeeId);
-    const basicSalary = emp?.customFields?.basicSalary || 0;
-    return basicSalary > 0 ? Math.round(basicSalary / 208) : 5000; // Default rate if no salary
+    const basicSalary = Number(emp?.customFields?.basicSalary) || 0;
+    return getBaselineHourlyRate(basicSalary, emp?.workSchedule);
   };
 
+  const selectedEmployee = formData.employeeId
+    ? employees.find(e => e.id === formData.employeeId)
+    : undefined;
+  const selectedEligible = selectedEmployee ? isOvertimeEligible(selectedEmployee.workSchedule) : false;
+  const selectedRate = formData.employeeId ? getHourlyRate(formData.employeeId) : 0;
+  const canSubmit = Boolean(
+    formData.employeeId && formData.date && formData.type && formData.hours && formData.reason
+    && selectedEligible && selectedRate > 0
+  );
+
   const handleSubmit = async () => {
-    if (!formData.employeeId || !formData.date || !formData.type || !formData.hours || !formData.reason) return;
-    
+    if (!canSubmit) return;
+
     const employee = employees.find(e => e.id === formData.employeeId);
     if (!employee) return;
 
-    const hourlyRate = getHourlyRate(formData.employeeId);
+    const hourlyRate = getHourlyRate(formData.employeeId!);
 
     try {
       await createEntry(formData as CreateOvertimeInput, employee.fullName, hourlyRate);
@@ -352,13 +377,22 @@ export function OvertimeTab({ period, employees }: OvertimeTabProps) {
                   <SelectValue placeholder="Select employee" />
                 </SelectTrigger>
                 <SelectContent>
-                  {employees.map(emp => (
-                    <SelectItem key={emp.id} value={emp.id}>
-                      {emp.fullName}
-                    </SelectItem>
-                  ))}
+                  {employees.map(emp => {
+                    const eligible = isOvertimeEligible(emp.workSchedule);
+                    return (
+                      <SelectItem key={emp.id} value={emp.id} disabled={!eligible}>
+                        {emp.fullName}{eligible ? '' : ' — not overtime-eligible'}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
+              {employees.every(emp => !isOvertimeEligible(emp.workSchedule)) && (
+                <p className="text-xs text-amber-600 mt-1">
+                  No employees are marked overtime-eligible yet. Enable “Overtime eligible”
+                  on the employee profile (Employment step) first.
+                </p>
+              )}
             </div>
 
             <div>
@@ -414,17 +448,36 @@ export function OvertimeTab({ period, employees }: OvertimeTabProps) {
               </div>
             </div>
 
-            {formData.employeeId && formData.hours && formData.type && (
-              <Card className="bg-muted/50">
+            {formData.employeeId && selectedRate === 0 && (
+              <Card className="bg-red-50 border-red-200">
                 <CardContent className="p-3">
+                  <p className="text-sm text-red-700">
+                    No basic salary is set for {selectedEmployee?.fullName || 'this employee'},
+                    so the baseline hourly rate cannot be computed. Add the basic salary on the
+                    employee profile before recording overtime.
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+
+            {formData.employeeId && formData.hours && formData.type && selectedRate > 0 && (
+              <Card className="bg-muted/50">
+                <CardContent className="p-3 space-y-1">
                   <p className="text-sm">
                     Estimated amount: <span className="font-bold">
                       {formatCurrency(
-                        getHourlyRate(formData.employeeId) *
+                        selectedRate *
                         formData.hours *
                         MULTIPLIER_BY_TYPE[formData.type]
                       )}
                     </span>
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Baseline {formatCurrency(selectedRate)}/hr = basic salary ÷{' '}
+                    {Math.round(getMonthlyWorkingHours(selectedEmployee?.workSchedule))}h/month
+                    ({getWeeklyHours(selectedEmployee?.workSchedule)}h/week
+                    )
+                    × {MULTIPLIER_BY_TYPE[formData.type]} multiplier.
                   </p>
                 </CardContent>
               </Card>
@@ -446,7 +499,7 @@ export function OvertimeTab({ period, employees }: OvertimeTabProps) {
             <Button variant="outline" onClick={() => setShowAddDialog(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSubmit}>
+            <Button onClick={handleSubmit} disabled={!canSubmit}>
               Add Overtime
             </Button>
           </DialogFooter>

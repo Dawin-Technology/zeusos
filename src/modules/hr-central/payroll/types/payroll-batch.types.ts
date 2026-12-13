@@ -266,7 +266,24 @@ export interface PayrollBatch {
   // Status
   status: PayrollBatchStatus;
   statusHistory: StatusHistoryEntry[];
-  
+
+  /**
+   * Period lock. Recalculation reads salary as it stands *now*, not as it
+   * stood during the period (the synthetic-contract fallback has no notion
+   * of an as-of date), so regenerating a settled batch silently restates
+   * its payslips at today's pay. Locking a period once its figures have
+   * been reconciled against what was actually paid makes that impossible.
+   *
+   * Deliberately opt-in rather than "any month in the past": periods being
+   * backfilled or adjusted must stay freely recalculable until the numbers
+   * are agreed. Lock is the signal that reconciliation is done.
+   */
+  periodLocked?: boolean;
+  periodLockedAt?: Date;
+  periodLockedBy?: string;
+  periodLockedByName?: string;
+  periodLockReason?: string;
+
   // Employee payrolls
   payrollIds: string[];
   employeeCount: number;
@@ -295,7 +312,16 @@ export interface PayrollBatch {
   paymentStatus: 'pending' | 'partial' | 'complete';
   paidAmount: number;
   pendingAmount: number;
-  
+
+  // Finance disbursement fan-out. Present once the batch has been sent to the
+  // finance disbursement queue (one expenditure_queue item per employee).
+  // The manual paymentBatches path and this path are mutually exclusive in
+  // practice — a batch is settled through one or the other.
+  expenditureQueueIds?: string[];
+  disbursementQueuedAt?: Date;
+  disbursementQueuedBy?: string;
+  disbursementQueuedByName?: string;
+
   // Documents
   documents?: BatchDocument[];
   

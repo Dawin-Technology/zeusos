@@ -1761,82 +1761,56 @@ service cloud.firestore {
     }
 
     // ----------------------------------------
-    // Payroll Records (Attendance, Advances, Overtime)
+    // Payroll (docs/HR_PORT.md)
     // ----------------------------------------
-    
-    // Attendance Records
+    // Payroll is run by HR and finance for the whole group: parent-org
+    // staff, or a holder of an HR or finance role. Nobody else reads a
+    // payslip, an advance or a deduction. A batch, a run and a payslip are
+    // never deleted from a client.
+    function canRunPayroll() {
+      return isParentOrgPrincipal() || isHR() || isFinance();
+    }
+
     match /attendance/{recordId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated();
-      allow delete: if isHR() || isAdmin();
+      allow read, create, update: if canRunPayroll();
+      allow delete: if isAdmin();
     }
-    
-    // Salary Advances
     match /salaryAdvances/{advanceId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
-      allow update: if isAuthenticated();
+      allow read, create, update: if canRunPayroll();
       allow delete: if isAdmin();
     }
-    
-    // Overtime Entries
     match /overtime/{entryId} {
-      allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
-      allow update: if isAuthenticated();
-      allow delete: if isHR() || isAdmin();
+      allow read, create, update: if canRunPayroll();
+      allow delete: if isAdmin();
     }
-
-    // Other employee-level deductions (food contributions, recurring
-    // SACCO/union dues, disciplinary recoveries for damaged or lost
-    // company property, one-time fines, etc.).
     match /employeeDeductions/{deductionId} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated();
-      // Hard delete is admin-only — HR can cancel via status field
-      // but only Admin can fully remove a deduction record.
+      allow read, create, update: if canRunPayroll();
       allow delete: if isAdmin();
     }
-
-    // Payroll Batches (top-level collection used by payroll-batch.service.ts).
-    // The dead `hr/payroll_batches/{batchId}` block above was aspirational
-    // and never matched the actual schema — keep it for back-compat but
-    // these are the rules the live code path hits.
     match /payrollBatches/{batchId} {
-      allow read: if isHR() || isFinance() || isAdmin();
-      allow create, update: if isHR() || isFinance() || isAdmin();
-      allow delete: if false;
+      allow read, create, update: if canRunPayroll();
     }
-
-    // Monthly Payroll Runs — parent doc that fans out a single
-    // month's payroll to one PayrollBatch per active subsidiary.
     match /monthlyPayrollRuns/{runId} {
-      allow read: if isHR() || isFinance() || isAdmin();
-      allow create, update: if isHR() || isFinance() || isAdmin();
-      allow delete: if false;
+      allow read, create, update: if canRunPayroll();
     }
-
-    // Calculated Payslips (one per employee per period).
     match /payroll/{payrollId} {
-      allow read: if isHR() || isFinance() || isAdmin()
-        || (isAuthenticated() && resource.data.employeeId == request.auth.uid);
-      allow create, update: if isHR() || isFinance() || isAdmin();
-      allow delete: if false;
+      allow read, create, update: if canRunPayroll();
     }
-
-    // Year-to-date totals — read/write by payroll calculator.
     match /payroll_ytd/{ytdId} {
-      allow read: if isHR() || isFinance() || isAdmin()
-        || (isAuthenticated() && resource.data.employeeId == request.auth.uid);
-      allow create, update: if isHR() || isFinance() || isAdmin();
+      allow read, create, update: if canRunPayroll();
       allow delete: if isAdmin();
     }
-
-    // Loan recovery schedules referenced during payroll calculation.
     match /loan_recoveries/{loanId} {
-      allow read: if isHR() || isFinance() || isAdmin();
-      allow create, update: if isHR() || isFinance() || isAdmin();
+      allow read, create, update: if canRunPayroll();
       allow delete: if isAdmin();
+    }
+    // Tax tables, one document per country code (UG today).
+    match /payrollTaxConfig/{countryCode} {
+      allow read, write: if canRunPayroll();
+    }
+    // Dated pay changes and the arrears they settle. Kept, never deleted.
+    match /salaryRevisions/{revisionId} {
+      allow read, create, update: if canRunPayroll();
     }
 
     // Overtime records pulled into the calculator (separate from the

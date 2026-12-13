@@ -10,9 +10,7 @@ import {
   collection, 
   doc, 
   getDoc, 
-  getDocs, 
-  setDoc, 
-  updateDoc,
+  getDocs,
   query, 
   where, 
   orderBy,
@@ -23,6 +21,7 @@ import { db } from '../../../../shared/services/firebase/firestore';
 
 import {
   EmployeePayroll,
+  PayrollFinalSettlement,
   EarningsItem,
   DeductionItem,
   ProrationDetails,
@@ -50,7 +49,6 @@ import {
   getTaxYear,
   getFiscalYearDates,
   getDaysInMonth,
-  getRemainingMonthsInFiscalYear,
   getPeriodString
 } from '../utils/tax-calculator';
 
@@ -60,8 +58,29 @@ import {
 
 import { Employee } from '../../types/employee.types';
 import { Contract } from '../../types/contract.types';
+import { getMonthlyWorkingHours } from '../../utils/work-schedule.utils';
 
 import { advanceService, otherDeductionsService } from './payroll-records.service';
+import { getActiveTaxConfig, toRuntimeBands } from './tax-config.service';
+import { setDoc, updateDoc } from '@/shared/services/firebase/firestore-writes';
+import { withTimeout } from '@/shared/utils/withTimeout';
+import { toDateOrNull } from '../utils/firestoreDate';
+import { computeMonthEmploymentDays } from '../utils/monthProration';
+import { oneTimeDeductionPeriod } from '../utils/oneTimeDeductionPeriod';
+import { isPayableForPeriod, isTerminalWithoutRecordedExit } from '../constants/payable-statuses';
+import {
+  getEmploymentPeriodForMonth,
+  wasEmployedDuringMonth,
+} from '../../utils/employmentPeriods';
+import {
+  computeLeaveEncashment,
+  computeExitRecoveries,
+  summariseFinalSettlement,
+  type RecoverableBalance,
+} from '../utils/finalSettlement';
+import { getScheduledWorkingDaysInMonth } from '../../utils/work-schedule.utils';
+import { getPayrollHistory } from './payroll-queries';
+import { getRevisionsForPeriod, markRevisionApplied } from './salary-revision.service';
 
 // ============================================================================
 // Collection Constants
@@ -114,16 +133,35 @@ export async function calculateEmployeePayroll(
     throw new Error(`Employee not found: ${employeeId}`);
   }
 
-  // Check employee status. Allowlist of statuses that still earn a
-  // payslip: active, on_leave (paid leave categories like maternity /
-  // study), and probation (probationary employees draw a full salary —
-  // probation is a trial period, not a no-pay state). Terminated,
-  // resigned, retired, and suspended are rejected by default; if you
-  // need to pay a notice_period or final-month run, add the status
-  // here explicitly so the call doesn't silently start paying.
-  const PAYABLE_STATUSES = ['active', 'on_leave', 'probation'] as const;
-  if (!(PAYABLE_STATUSES as readonly string[]).includes(employee.employmentStatus)) {
-    throw new Error(`Cannot calculate payroll for employee with status: ${employee.employmentStatus}`);
+  // Is this employee payable FOR THIS PERIOD?
+  //
+  // Two ways to qualify:
+  //   1. Their current status is payable — active, on_leave (paid leave
+  //      categories like maternity / study), or probation (probationers
+  //      draw a full salary; probation is a trial, not a no-pay state).
+  //   2. They were employed during the period, whatever their status is
+  //      now. A leaver's final part-month, and every past month of
+  //      someone since terminated, stay payable — that is what makes a
+  //      historic batch reproducible.
+  //
+  // Reading only today's status was the old behaviour, and it deleted
+  // people from their own history: termination flips the status the
+  // moment it is recorded, so the final month could never be run and
+  // regenerating an old batch silently dropped the leaver's payslip.
+  if (!isPayableForPeriod(employee, year, month)) {
+    const label = `${year}-${String(month).padStart(2, '0')}`;
+    if (isTerminalWithoutRecordedExit(employee)) {
+      // The batch resolver never enumerates these, so this is only
+      // reachable by a direct per-employee call. Say what to fix.
+      throw new Error(
+        `Employee is ${employee.employmentStatus} but has no recorded exit date; record the last working day before running payroll`,
+      );
+    }
+    throw new Error(
+      wasEmployedDuringMonth(employee, year, month)
+        ? `Cannot calculate payroll for employee with status: ${employee.employmentStatus}`
+        : `Employee was not employed during ${label} (status: ${employee.employmentStatus})`,
+    );
   }
 
   // Fetch active contract
@@ -132,8 +170,10 @@ export async function calculateEmployeePayroll(
     throw new Error(`No active contract found for employee: ${employeeId}`);
   }
 
-  // Fetch year-to-date totals
-  const ytd = await getYearToDateTotals(employeeId, year, month);
+  // NOTE: the stored YTD doc is deliberately NOT read here any more. It was
+  // the running total this function then added to, which is precisely what
+  // made recalculation inflate the year. YTD is now derived from the saved
+  // payslips (recomputeYearToDate, below) and the doc is a write-only cache.
 
   // Calculate proration. If the caller didn't pass an explicit
   // unpaidLeaveDays override, derive it from the attendance collection
@@ -152,26 +192,116 @@ export async function calculateEmployeePayroll(
     month
   );
 
+  // Settle any outstanding salary arrears on this payslip.
+  //
+  // A raise effective earlier than it was awarded does NOT rewrite the
+  // periods in between — those were paid at the old rate and PAYE was
+  // remitted on that figure. The shortfall is paid forward here instead,
+  // one line per period covered, taxable on receipt in this month.
+  //
+  // Amounts come from the revision record, frozen when it was created, so
+  // the figure cannot drift if historical payslips are later touched.
+  const applicableRevisions = await getRevisionsForPeriod(employeeId, year, month);
+  for (const revision of applicableRevisions) {
+    for (const arrear of revision.arrearsPeriods ?? []) {
+      if (!(arrear.amount > 0)) continue;
+      earnings.push({
+        id: generateId(),
+        type: 'arrears',
+        category: 'basic',
+        description: `Salary arrears — ${arrear.period}`,
+        amount: arrear.amount,
+        taxable: true,
+        taxableAmount: arrear.amount,
+        nssfApplicable: true,
+        nssfApplicableAmount: arrear.amount,
+        metadata: { period: arrear.period, reference: revision.id },
+      });
+    }
+  }
+
+  // Is this the employee's LAST payslip for this engagement?
+  //
+  // True when the stint covering this month ends inside it. Read from the
+  // employment period rather than from `employmentStatus`, so it stays
+  // correct for a leaver whose exit was recorded weeks later, and for a
+  // rehired employee whose FIRST exit month must still settle as a final
+  // payslip even though they are active again today.
+  const settlementPeriod = getEmploymentPeriodForMonth(employee, year, month);
+  const periodEndsThisMonth =
+    !!settlementPeriod?.end &&
+    settlementPeriod.end >= new Date(year, month - 1, 1) &&
+    settlementPeriod.end <= new Date(year, month, 0, 23, 59, 59, 999);
+
+  // Days the employee was scheduled to work this month — the divisor for
+  // the leave day rate, taken from their own schedule so office (≈22) and
+  // six-day (≈26, Saturday half-days) staff are valued on their own terms.
+  const scheduledWorkingDays = getScheduledWorkingDaysInMonth(
+    employee.workSchedule,
+    year,
+    month,
+  );
+
+  const settlementInput = settlementPeriod?.source?.finalSettlement;
+  const leaveEncashment = periodEndsThisMonth
+    ? computeLeaveEncashment({
+        days: settlementInput?.leaveDaysToEncash,
+        basicSalary: overrides?.basicSalary ?? contract.compensation.baseSalary,
+        scheduledWorkingDays,
+        source: 'manual',
+      })
+    : null;
+
+  if (leaveEncashment && leaveEncashment.amount > 0) {
+    earnings.push({
+      id: generateId(),
+      type: 'leave_encashment',
+      category: 'basic',
+      description: `Leave encashment — ${leaveEncashment.basis}`,
+      amount: roundCurrency(leaveEncashment.amount),
+      // Encashed leave is employment income: PAYE applies, and it sits in
+      // the NSSF base like ordinary pay. Changing that treatment is a
+      // one-line change HERE and nowhere else.
+      taxable: true,
+      taxableAmount: roundCurrency(leaveEncashment.amount),
+      nssfApplicable: true,
+      nssfApplicableAmount: roundCurrency(leaveEncashment.amount),
+      metadata: { rate: leaveEncashment.dailyRate },
+    });
+  }
+
   // Calculate totals
   const totalEarnings = earnings.reduce((sum, e) => sum + e.amount, 0);
   const grossPay = roundCurrency(totalEarnings);
   const taxableIncome = calculateTaxableIncome(earnings);
   const nssfApplicableIncome = calculateNSSFApplicableIncome(earnings);
 
+  // Active PAYE / LST schedule — the Finance-edited tables if present,
+  // otherwise the statutory constants (cached, so this is cheap per employee).
+  const { payeBands, lstBands, lstInstallmentsPerYear } = toRuntimeBands(await getActiveTaxConfig());
+
   // Calculate statutory deductions
-  const payeBreakdown = calculatePAYE(taxableIncome);
+  const payeBreakdown = calculatePAYE(taxableIncome, payeBands);
   const nssfBreakdown = calculateNSSF(nssfApplicableIncome, {
     employeeAge: calculateAge(employee.dateOfBirth),
     employmentCategory: employee.employmentType
   });
-  const lstBreakdown = calculateLST(
-    grossPay,
-    ytd.grossEarnings,
-    ytd.lst,
-    getRemainingMonthsInFiscalYear(new Date(year, month - 1, 1))
-  );
+  // LST bands off the employee's STABLE recurring gross (basic + recurring
+  // allowances) so a one-off overtime/bonus/commission month doesn't bump
+  // the band. The amount is then a flat annualLST / 12 each payslip.
+  // `leave_encashment` joins the one-off exclusions: a lump of encashed
+  // leave is not recurring gross, and letting it set the LST band would
+  // overcharge a leaver on their last payslip.
+  const lstRecurringGross = earnings
+    .filter(e => e.type !== 'overtime' && e.type !== 'bonus' && e.type !== 'commission'
+      && e.type !== 'leave_encashment')
+    .reduce((sum, e) => sum + e.amount, 0);
+  const lstBreakdown = calculateLST(lstRecurringGross, { bands: lstBands, installmentsPerYear: lstInstallmentsPerYear });
 
   // Build deductions
+  const recoverBalancesInFull =
+    periodEndsThisMonth && (settlementInput?.recoverBalancesInFull ?? true);
+
   const deductions = await buildDeductions(
     employeeId,
     payeBreakdown,
@@ -180,8 +310,84 @@ export async function calculateEmployeePayroll(
     contract,
     overrides,
     year,
-    month
+    month,
+    recoverBalancesInFull
   );
+
+  // Cap accelerated recoveries at what the final pay can actually bear.
+  //
+  // buildDeductions has already put the FULL outstanding balance on each
+  // recovery line for a final payslip. Left alone that can exceed gross and
+  // drive net pay negative — a payslip that says the employee owes money for
+  // having been paid. So recoveries are settled against what remains after
+  // statutory and voluntary deductions, in list order, and whatever does not
+  // fit is recorded as residual debt rather than quietly written off.
+  let finalSettlementRecord: PayrollFinalSettlement | undefined;
+
+  if (periodEndsThisMonth) {
+    const nonRecovery = deductions.filter(d => d.category !== 'recovery');
+    const recoveryLines = deductions.filter(d => d.category === 'recovery');
+    const availableForRecovery =
+      grossPay - nonRecovery.reduce((sum, d) => sum + d.amount, 0);
+
+    const balances: RecoverableBalance[] = recoveryLines.map(d => ({
+      id: d.reference || d.id,
+      type: (d.type === 'advance' || d.type === 'loan' ? d.type : 'other'),
+      description: d.description,
+      balanceRemaining: recoverBalancesInFull
+        ? Number(d.metadata?.balanceRemaining ?? d.amount) || d.amount
+        : d.amount,
+      instalment: d.amount,
+    }));
+
+    const recoveries = computeExitRecoveries(balances, availableForRecovery);
+
+    // Rewrite each recovery line to what was actually taken, and drop the
+    // ones that got nothing — a zero-amount deduction on a payslip reads
+    // as "settled".
+    recoveryLines.forEach((line, i) => {
+      const settled = recoveries.lines[i];
+      line.amount = roundCurrency(settled.recovered);
+      line.metadata = {
+        ...line.metadata,
+        balanceRemaining: settled.residual,
+      };
+    });
+    for (let i = deductions.length - 1; i >= 0; i--) {
+      if (deductions[i].category === 'recovery' && deductions[i].amount <= 0) {
+        deductions.splice(i, 1);
+      }
+    }
+
+    const summary = summariseFinalSettlement(leaveEncashment!, recoveries);
+    finalSettlementRecord = {
+      lastWorkingDate: settlementPeriod?.end?.toISOString().slice(0, 10),
+      leaveEncashment: {
+        days: summary.leaveEncashment.days,
+        dailyRate: summary.leaveEncashment.dailyRate,
+        amount: summary.leaveEncashment.amount,
+        scheduledWorkingDays: summary.leaveEncashment.scheduledWorkingDays,
+        source: summary.leaveEncashment.source,
+        basis: summary.leaveEncashment.basis,
+      },
+      recoveries: {
+        lines: recoveries.lines.map(l => ({
+          id: l.id,
+          type: l.type,
+          description: l.description,
+          balanceRemaining: l.balanceRemaining,
+          instalment: l.instalment,
+          recovered: l.recovered,
+          residual: l.residual,
+        })),
+        totalOutstanding: recoveries.totalOutstanding,
+        totalRecovered: recoveries.totalRecovered,
+        totalResidual: recoveries.totalResidual,
+        capped: recoveries.capped,
+      },
+      warnings: summary.warnings,
+    };
+  }
 
   // Calculate deduction totals
   const totalStatutoryDeductions = deductions
@@ -214,6 +420,32 @@ export async function calculateEmployeePayroll(
         allocationPercent: Math.max(0, Math.min(100, Number(a.allocationPercent) || 0)),
       }))
     : undefined;
+
+  // Recomputed from stored payslips rather than accumulated, so a
+  // recalculation cannot inflate the year. Must be awaited before the record
+  // is assembled.
+  const ytdTotals = await recomputeYearToDate(employeeId, year, month, {
+    grossEarnings: grossPay,
+    basicSalary: basicSalaryAmount * proration.prorationFactor,
+    allowances: earnings.filter(e => e.type === 'allowance').reduce((s, e) => s + e.amount, 0),
+    overtime: earnings.filter(e => e.type === 'overtime').reduce((s, e) => s + e.amount, 0),
+    bonuses: earnings.filter(e => e.type === 'bonus').reduce((s, e) => s + e.amount, 0),
+    commissions: earnings.filter(e => e.type === 'commission').reduce((s, e) => s + e.amount, 0),
+    otherEarnings: earnings
+      .filter(e => e.type === 'arrears' || e.type === 'other')
+      .reduce((s, e) => s + e.amount, 0),
+    taxableEarnings: taxableIncome,
+    nssfApplicableEarnings: nssfApplicableIncome,
+    paye: payeBreakdown.netPAYE,
+    nssfEmployee: nssfBreakdown.employeeContribution,
+    nssfEmployer: nssfBreakdown.employerContribution,
+    lst: lstBreakdown.monthlyLST,
+    voluntaryDeductions: totalVoluntaryDeductions,
+    loanRecoveries: deductions
+      .filter(d => RECOVERY_DEDUCTION_TYPES.includes(d.type))
+      .reduce((s, d) => s + (d.amount || 0), 0),
+    netPay,
+  });
 
   const payroll: EmployeePayroll = {
     id: payrollId,
@@ -257,22 +489,12 @@ export async function calculateEmployeePayroll(
 
     netPay,
 
-    ytd: updateYTD(ytd, {
-      grossEarnings: grossPay,
-      basicSalary: basicSalaryAmount * proration.prorationFactor,
-      allowances: earnings.filter(e => e.type === 'allowance').reduce((s, e) => s + e.amount, 0),
-      overtime: earnings.filter(e => e.type === 'overtime').reduce((s, e) => s + e.amount, 0),
-      bonuses: earnings.filter(e => e.type === 'bonus').reduce((s, e) => s + e.amount, 0),
-      commissions: earnings.filter(e => e.type === 'commission').reduce((s, e) => s + e.amount, 0),
-      taxableEarnings: taxableIncome,
-      nssfApplicableEarnings: nssfApplicableIncome,
-      paye: payeBreakdown.netPAYE,
-      nssfEmployee: nssfBreakdown.employeeContribution,
-      nssfEmployer: nssfBreakdown.employerContribution,
-      lst: lstBreakdown.monthlyLST,
-      voluntaryDeductions: totalVoluntaryDeductions,
-      netPay
-    }, year, month),
+    ytd: ytdTotals,
+
+    // Only present on a last payslip. Carries the leave settled, the
+    // balances accelerated, and — the part that matters — anything that
+    // could NOT be settled.
+    ...(finalSettlementRecord ? { finalSettlement: finalSettlementRecord } : {}),
 
     status: 'calculated',
 
@@ -285,6 +507,15 @@ export async function calculateEmployeePayroll(
 
   // Save payroll record
   await savePayroll(payroll);
+
+  // Mark arrears settled — only AFTER the payslip carrying them is stored,
+  // so a failure mid-calculation cannot leave a revision marked paid by a
+  // payslip that does not exist. markRevisionApplied is idempotent on
+  // (revision, period), so recalculating this period is a no-op rather than
+  // a double-settlement.
+  for (const revision of applicableRevisions) {
+    await markRevisionApplied(revision.id, getPeriodString(year, month), payroll.id);
+  }
 
   // Update YTD totals
   await saveYearToDateTotals(payroll.ytd, employeeId, year, month);
@@ -359,6 +590,7 @@ async function buildEarnings(
       compensation.baseSalary,
       overtime.hours,
       overtime.type,
+      getMonthlyWorkingHours(employee.workSchedule),
     );
     const amount = storedAmount > 0 ? storedAmount : fallback.amount;
 
@@ -417,7 +649,14 @@ async function buildDeductions(
   contract: Contract,
   overrides: CalculatePayrollInput['overrides'],
   year: number,
-  month: number
+  month: number,
+  /**
+   * Final payslip: put the WHOLE outstanding balance on each recovery
+   * line instead of one more instalment. There is no next payslip to take
+   * the rest from. The caller caps these against available pay — see
+   * computeExitRecoveries — so nothing here can drive net pay negative.
+   */
+  recoverBalancesInFull = false
 ): Promise<DeductionItem[]> {
   const deductions: DeductionItem[] = [];
 
@@ -480,9 +719,11 @@ async function buildDeductions(
   for (const loan of loanRecoveries) {
     const balance = Number(loan.balanceRemaining);
     const installment = Number(loan.monthlyDeduction) || 0;
-    const thisMonth = Number.isFinite(balance) && balance > 0
-      ? Math.min(installment, balance)
-      : installment;
+    const thisMonth = recoverBalancesInFull && Number.isFinite(balance) && balance > 0
+      ? balance
+      : Number.isFinite(balance) && balance > 0
+        ? Math.min(installment, balance)
+        : installment;
     if (thisMonth <= 0) continue;
     deductions.push({
       id: generateId(),
@@ -504,7 +745,7 @@ async function buildDeductions(
   // Salary advance recoveries — one line per active advance so we can
   // record recovery against the right advanceId when the payroll is
   // marked paid (see markPayrollPaid).
-  const advances = await getActiveSalaryAdvancesForPeriod(employeeId, year, month);
+  const advances = await getActiveSalaryAdvancesForPeriod(employeeId, year, month, recoverBalancesInFull);
   for (const adv of advances) {
     deductions.push({
       id: generateId(),
@@ -584,35 +825,47 @@ function calculateProration(
   unpaidLeaveDays?: number
 ): ProrationDetails {
   const daysInMonth = getDaysInMonth(year, month);
-  const periodStart = new Date(year, month - 1, 1);
-  const periodEnd = new Date(year, month, 0);
-  
-  const joiningDateTs = employee.employmentDates?.joiningDate;
-  const exitDateTs = employee.employmentDates?.lastWorkingDate;
-  const joiningDate = joiningDateTs ? (joiningDateTs.toDate?.() || new Date(joiningDateTs as any)) : null;
-  const exitDate = exitDateTs ? (exitDateTs.toDate?.() || new Date(exitDateTs as any)) : null;
 
-  let workedDays = daysInMonth;
+  // Proration reads the employment PERIOD covering this month, not the
+  // employee's top-level dates. For anyone who has never left, that
+  // period is synthesised from exactly those dates, so nothing changes.
+  // For a reinstated employee it is the difference between prorating
+  // their return month from the day they came back and paying them a
+  // full month — and between keeping their exit month prorated and
+  // silently restating it once the exit date has moved on.
+  //
+  // Both fields are commonly stored as a plain {seconds, nanoseconds} map
+  // rather than a Timestamp. The previous coercion produced an Invalid Date
+  // for that shape, and since every comparison against an Invalid Date is
+  // false, BOTH branches below were skipped — a mid-month joiner was paid a
+  // full month and a leaver's final part-month was never prorated, with
+  // `isProrated: false` written to the payslip as though that were correct.
+  //
+  // EVERY stint touching the month counts, not just the latest one: an
+  // employee terminated on the 14th and reinstated on the 17th worked 29
+  // days, and reading only the return stint paid 15 (Shafiq Nsubuga,
+  // August 2026).
+  const days = computeMonthEmploymentDays(employee, year, month);
+
+  let workedDays = days.workedDays;
   let reason: ProrationDetails['reason'] = 'none';
   let isProrated = false;
-  let effectiveFrom: Date | undefined;
-  let effectiveTo: Date | undefined;
+  const effectiveFrom = days.effectiveFrom;
+  const effectiveTo = days.effectiveTo;
+  let notes: string | undefined;
 
-  // Check if joined during this month
-  if (joiningDate && joiningDate >= periodStart && joiningDate <= periodEnd) {
-    workedDays = daysInMonth - joiningDate.getDate() + 1;
-    reason = 'joining';
+  if (workedDays < daysInMonth) {
     isProrated = true;
-    effectiveFrom = joiningDate;
-  }
-
-  // Check if exiting during this month
-  if (exitDate && exitDate >= periodStart && exitDate <= periodEnd) {
-    const exitDays = exitDate.getDate();
-    workedDays = Math.min(workedDays, exitDays);
-    reason = 'exit';
-    isProrated = true;
-    effectiveTo = exitDate;
+    if (days.stintCount > 1) {
+      reason = 'partial_month';
+      notes = `${days.stintCount} employment periods in the month`;
+    } else if (effectiveFrom && effectiveTo) {
+      reason = 'partial_month';
+    } else if (effectiveFrom) {
+      reason = 'joining';
+    } else {
+      reason = 'exit';
+    }
   }
 
   // Deduct unpaid leave days
@@ -632,7 +885,8 @@ function calculateProration(
     prorationFactor,
     effectiveFrom,
     effectiveTo,
-    unpaidDays: unpaidLeaveDays
+    unpaidDays: unpaidLeaveDays,
+    ...(notes ? { notes } : {}),
   };
 }
 
@@ -658,7 +912,11 @@ function getPaymentDetails(employee: Employee): {
       method: 'bank_transfer',
       bankDetails: {
         bankName: primaryBank.bankName || '',
+        // Carry the routing codes through — a downstream bank disbursement
+        // needs these, and the human-readable bankName alone won't route.
+        bankCode: primaryBank.bankCode,
         branchName: primaryBank.branchName,
+        branchCode: primaryBank.branchCode,
         accountNumber: primaryBank.accountNumber,
         accountName: primaryBank.accountName || `${employee.firstName} ${employee.lastName}`,
         swiftCode: primaryBank.swiftCode
@@ -684,7 +942,9 @@ function getPaymentDetails(employee: Employee): {
       method: 'bank_transfer',
       bankDetails: {
         bankName: primaryBank.bankName || '',
+        bankCode: primaryBank.bankCode,
         branchName: primaryBank.branchName,
+        branchCode: primaryBank.branchCode,
         accountNumber: primaryBank.accountNumber,
         accountName: primaryBank.accountName || `${employee.firstName} ${employee.lastName}`,
         swiftCode: primaryBank.swiftCode
@@ -712,35 +972,147 @@ function getPaymentDetails(employee: Employee): {
 // ============================================================================
 
 /**
- * Update YTD totals with current period
+ * Per-period figures that roll up into a year-to-date total.
  */
-function updateYTD(
-  ytd: YearToDateTotals,
-  current: Partial<YearToDateTotals>,
-  year: number,
-  month: number
-): YearToDateTotals {
+type PeriodContribution = Pick<
+  YearToDateTotals,
+  | 'grossEarnings'
+  | 'basicSalary'
+  | 'allowances'
+  | 'overtime'
+  | 'bonuses'
+  | 'commissions'
+  | 'otherEarnings'
+  | 'taxableEarnings'
+  | 'nssfApplicableEarnings'
+  | 'paye'
+  | 'nssfEmployee'
+  | 'nssfEmployer'
+  | 'lst'
+  | 'voluntaryDeductions'
+  | 'loanRecoveries'
+  | 'netPay'
+>;
+
+const EMPTY_CONTRIBUTION: PeriodContribution = {
+  grossEarnings: 0,
+  basicSalary: 0,
+  allowances: 0,
+  overtime: 0,
+  bonuses: 0,
+  commissions: 0,
+  otherEarnings: 0,
+  taxableEarnings: 0,
+  nssfApplicableEarnings: 0,
+  paye: 0,
+  nssfEmployee: 0,
+  nssfEmployer: 0,
+  lst: 0,
+  voluntaryDeductions: 0,
+  loanRecoveries: 0,
+  netPay: 0,
+};
+
+const RECOVERY_DEDUCTION_TYPES = ['loan', 'advance', 'overpayment'];
+
+/**
+ * Derive a period's YTD contribution from a saved payslip.
+ *
+ * Reads the snapshot's own stored figures so a historical period always
+ * contributes what it actually paid, never what it would pay if recomputed
+ * today.
+ */
+function contributionFromPayroll(p: EmployeePayroll): PeriodContribution {
+  const sumEarnings = (types: string[]) =>
+    (p.earnings || [])
+      .filter((e) => types.includes(e.type))
+      .reduce((s, e) => s + (e.amount || 0), 0);
+
   return {
-    ...ytd,
-    grossEarnings: ytd.grossEarnings + (current.grossEarnings || 0),
-    basicSalary: ytd.basicSalary + (current.basicSalary || 0),
-    allowances: ytd.allowances + (current.allowances || 0),
-    overtime: ytd.overtime + (current.overtime || 0),
-    bonuses: ytd.bonuses + (current.bonuses || 0),
-    commissions: ytd.commissions + (current.commissions || 0),
-    taxableEarnings: ytd.taxableEarnings + (current.taxableEarnings || 0),
-    nssfApplicableEarnings: ytd.nssfApplicableEarnings + (current.nssfApplicableEarnings || 0),
-    totalDeductions: ytd.totalDeductions + (current.paye || 0) + 
-                     (current.nssfEmployee || 0) + (current.lst || 0) + 
-                     (current.voluntaryDeductions || 0),
-    paye: ytd.paye + (current.paye || 0),
-    nssfEmployee: ytd.nssfEmployee + (current.nssfEmployee || 0),
-    nssfEmployer: ytd.nssfEmployer + (current.nssfEmployer || 0),
-    lst: ytd.lst + (current.lst || 0),
-    voluntaryDeductions: ytd.voluntaryDeductions + (current.voluntaryDeductions || 0),
-    netPay: ytd.netPay + (current.netPay || 0),
-    periodsProcessed: ytd.periodsProcessed + 1,
-    lastProcessedPeriod: getPeriodString(year, month)
+    grossEarnings: p.grossPay || 0,
+    basicSalary: p.basicSalary || 0,
+    allowances: sumEarnings(['allowance']),
+    overtime: sumEarnings(['overtime']),
+    bonuses: sumEarnings(['bonus']),
+    commissions: sumEarnings(['commission']),
+    otherEarnings: sumEarnings(['arrears', 'other']),
+    taxableEarnings: p.taxableIncome || 0,
+    nssfApplicableEarnings: p.nssfBreakdown?.nssfApplicableGross || 0,
+    paye: p.payeBreakdown?.netPAYE || 0,
+    nssfEmployee: p.nssfBreakdown?.employeeContribution || 0,
+    nssfEmployer: p.nssfBreakdown?.employerContribution || 0,
+    lst: p.lstBreakdown?.monthlyLST || 0,
+    voluntaryDeductions: p.totalVoluntaryDeductions || 0,
+    loanRecoveries: (p.deductions || [])
+      .filter((d) => RECOVERY_DEDUCTION_TYPES.includes(d.type))
+      .reduce((s, d) => s + (d.amount || 0), 0),
+    netPay: p.netPay || 0,
+  };
+}
+
+function addContributions(a: PeriodContribution, b: PeriodContribution): PeriodContribution {
+  const out = { ...EMPTY_CONTRIBUTION };
+  (Object.keys(EMPTY_CONTRIBUTION) as Array<keyof PeriodContribution>).forEach((k) => {
+    out[k] = (a[k] || 0) + (b[k] || 0);
+  });
+  return out;
+}
+
+/**
+ * Recompute year-to-date totals from the payslips that exist.
+ *
+ * Previously this ACCUMULATED — `ytd.x + current.x`, `periodsProcessed + 1`
+ * — with nothing reversing a period's prior contribution when that period
+ * was recalculated. Every regeneration therefore added the same month
+ * again. Live data showed one employee at periodsProcessed 30/36/37/43/41/49
+ * across Jan–Jun, not even monotonic, with YTD basic of 59.3M against a
+ * 1.16M monthly salary: roughly 51 months inside a 12-month year.
+ *
+ * Deriving the total from the stored payslips instead makes it idempotent —
+ * recalculating a period can no longer inflate the year. The current period
+ * is excluded from the stored scan and its freshly computed figures added
+ * explicitly, because its own record is either absent (first calculation) or
+ * still holds the previous version (a recalculation).
+ *
+ * Note this is a REPORTING correction, not a payslip one: nothing in the
+ * calculator consumes YTD to compute PAYE, NSSF or LST. It feeds P9s and
+ * year-to-date reporting.
+ */
+async function recomputeYearToDate(
+  employeeId: string,
+  year: number,
+  month: number,
+  current: PeriodContribution
+): Promise<YearToDateTotals> {
+  const anchor = new Date(year, month - 1, 1);
+  const taxYear = getTaxYear(anchor);
+  const { start, end } = getFiscalYearDates(anchor);
+
+  // 24 covers two tax years, so a fiscal year is always fully in range.
+  const history = await getPayrollHistory(employeeId, { limitCount: 24 });
+
+  const priorPeriods = history.filter((p) => {
+    if (p.year === year && p.month === month) return false; // superseded by `current`
+    return getTaxYear(new Date(p.year, p.month - 1, 1)) === taxYear;
+  });
+
+  const totals = priorPeriods.reduce(
+    (acc, p) => addContributions(acc, contributionFromPayroll(p)),
+    { ...EMPTY_CONTRIBUTION }
+  );
+
+  const combined = addContributions(totals, current);
+
+  return {
+    taxYear,
+    fiscalYearStart: start,
+    fiscalYearEnd: end,
+    ...combined,
+    totalDeductions:
+      combined.paye + combined.nssfEmployee + combined.lst + combined.voluntaryDeductions,
+    otherDeductions: 0,
+    periodsProcessed: priorPeriods.length + 1,
+    lastProcessedPeriod: getPeriodString(year, month),
   };
 }
 
@@ -763,24 +1135,11 @@ function updateYTD(
  * for one employee with a malformed DOB.
  */
 function calculateAge(dateOfBirth?: unknown): number {
-  if (!dateOfBirth) return 30;
-
-  let birthDate: Date | undefined;
-  if (dateOfBirth instanceof Date) {
-    birthDate = dateOfBirth;
-  } else if (typeof dateOfBirth === 'string' || typeof dateOfBirth === 'number') {
-    birthDate = new Date(dateOfBirth);
-  } else if (typeof dateOfBirth === 'object') {
-    const v = dateOfBirth as { toDate?: () => Date; seconds?: number };
-    if (typeof v.toDate === 'function') {
-      try { birthDate = v.toDate(); } catch { /* fall through */ }
-    }
-    if (!birthDate && typeof v.seconds === 'number') {
-      birthDate = new Date(v.seconds * 1000);
-    }
-  }
-
-  if (!birthDate || isNaN(birthDate.getTime())) return 30;
+  // Shares toDateSafe with proration — this function already handled the
+  // plain-map shape correctly while calculateProration did not, which is
+  // exactly the kind of divergence a second copy invites.
+  const birthDate = toDateOrNull(dateOfBirth as Parameters<typeof toDateOrNull>[0]);
+  if (!birthDate) return 30;
 
   const today = new Date();
   let age = today.getFullYear() - birthDate.getFullYear();
@@ -840,7 +1199,7 @@ function formatLoanType(type: string): string {
  */
 async function getEmployee(employeeId: string): Promise<Employee | null> {
   const docRef = doc(db, EMPLOYEE_COLLECTION, employeeId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   
   if (!docSnap.exists()) return null;
   
@@ -858,7 +1217,7 @@ async function getActiveContract(employeeId: string): Promise<Contract | null> {
     firestoreLimit(1)
   );
 
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   if (!snapshot.empty) {
     return { id: snapshot.docs[0].id, ...snapshot.docs[0].data() } as Contract;
   }
@@ -869,7 +1228,7 @@ async function getActiveContract(employeeId: string): Promise<Contract | null> {
   // before formal contracts are uploaded, the calculator can run off
   // the same data instead of throwing "No active contract found".
   const empRef = doc(db, EMPLOYEE_COLLECTION, employeeId);
-  const empSnap = await getDoc(empRef);
+  const empSnap = await withTimeout(getDoc(empRef), 'Load');
   if (!empSnap.exists()) return null;
   const data = empSnap.data() as Record<string, unknown>;
   const cf = (data.customFields ?? {}) as Record<string, unknown>;
@@ -941,7 +1300,7 @@ async function getUnpaidAttendanceDaysForPeriod(
       where('date', '>=', startDate),
       where('date', '<=', endDate),
     );
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocs(q), 'Load');
     let unpaid = 0;
     for (const d of snap.docs) {
       const r = d.data() as { status?: string; leaveType?: string };
@@ -986,7 +1345,7 @@ async function getOtherDeductionsForPeriod(
       where('employeeId', '==', employeeId),
       where('status', '==', 'active'),
     );
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocs(q), 'Load');
     const out: Array<{ description: string; amount: number; type: string; reference?: string; scheduleKind: 'one_time' | 'recurring' | 'installments'; balanceRemaining?: number }> = [];
 
     for (const d of snap.docs) {
@@ -1005,7 +1364,10 @@ async function getOtherDeductionsForPeriod(
       let balanceForLine: number | undefined;
 
       if (r.schedule === 'one_time') {
-        if (r.effectivePeriod === period) {
+        // The form stored August 2026's penalties with a `startMonth` and
+        // no `effectivePeriod`, and nothing ever picked them up. Read the
+        // period through one helper so a record saved either way applies.
+        if (oneTimeDeductionPeriod(r) === period) {
           amount = Number(r.installmentAmount) || 0;
         }
       } else if (r.schedule === 'recurring') {
@@ -1056,6 +1418,8 @@ async function getActiveSalaryAdvancesForPeriod(
   employeeId: string,
   year: number,
   month: number,
+  /** Final payslip — settle the whole balance, not one instalment. */
+  recoverBalancesInFull = false,
 ): Promise<Array<{
   id: string;
   amount: number;
@@ -1070,7 +1434,7 @@ async function getActiveSalaryAdvancesForPeriod(
       where('employeeId', '==', employeeId),
       where('status', 'in', ['disbursed', 'partially_recovered']),
     );
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocs(q), 'Load');
     const out: Array<{ id: string; amount: number; balanceRemaining: number; installmentNumber: number; totalInstallments: number }> = [];
     for (const d of snap.docs) {
       const a = d.data() as {
@@ -1082,14 +1446,20 @@ async function getActiveSalaryAdvancesForPeriod(
       };
       // Skip advances whose recovery hasn't started yet for this batch
       // period. recoveryStartMonth is "YYYY-MM" so string compare works.
+      // A not-yet-started advance is still money owed, and on a final
+      // payslip there is no later month for it to start in.
       const startMonth = a.recoveryStartMonth || '';
-      if (startMonth && startMonth > period) continue;
+      if (!recoverBalancesInFull && startMonth && startMonth > period) continue;
 
       const installment = Number(a.monthlyDeduction) || 0;
       // Don't deduct more than what's still owed (last installment may
       // be smaller than the standard monthly amount).
       const balance = Number(a.balanceRemaining) || 0;
-      const thisMonth = balance > 0 ? Math.min(installment, balance) : installment;
+      const thisMonth = recoverBalancesInFull && balance > 0
+        ? balance
+        : balance > 0
+          ? Math.min(installment, balance)
+          : installment;
       if (thisMonth <= 0) continue;
 
       const totalInstallments = Number(a.repaymentMonths) || 0;
@@ -1103,7 +1473,13 @@ async function getActiveSalaryAdvancesForPeriod(
       });
     }
     return out;
-  } catch {
+  } catch (err) {
+    // Never silently drop advances — a swallowed query/permission/index
+    // error here is exactly how amortisation goes missing with no trace.
+    console.error(
+      `[payroll] failed to load salary advances for ${employeeId} ${year}-${month}; advances NOT deducted this run`,
+      err,
+    );
     return [];
   }
 }
@@ -1124,7 +1500,7 @@ async function getEmployeePayrollForPeriod(
     firestoreLimit(1)
   );
   
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   if (snapshot.empty) return null;
 
   // Match getPayroll / getPayrollHistory: coerce Timestamp fields back
@@ -1143,53 +1519,6 @@ async function getEmployeePayrollForPeriod(
     createdAt: data.createdAt?.toDate?.() || data.createdAt,
     updatedAt: data.updatedAt?.toDate?.() || data.updatedAt,
   } as EmployeePayroll;
-}
-
-/**
- * Get year-to-date totals
- */
-async function getYearToDateTotals(
-  employeeId: string,
-  year: number,
-  month: number
-): Promise<YearToDateTotals> {
-  const taxYear = getTaxYear(new Date(year, month - 1, 1));
-  const { start, end } = getFiscalYearDates(new Date(year, month - 1, 1));
-  
-  const docId = `${employeeId}_${taxYear}`;
-  const docRef = doc(db, YTD_COLLECTION, docId);
-  const docSnap = await getDoc(docRef);
-
-  if (docSnap.exists()) {
-    return docSnap.data() as YearToDateTotals;
-  }
-
-  // Return empty YTD
-  return {
-    taxYear,
-    fiscalYearStart: start,
-    fiscalYearEnd: end,
-    grossEarnings: 0,
-    basicSalary: 0,
-    allowances: 0,
-    overtime: 0,
-    bonuses: 0,
-    commissions: 0,
-    otherEarnings: 0,
-    taxableEarnings: 0,
-    nssfApplicableEarnings: 0,
-    totalDeductions: 0,
-    paye: 0,
-    nssfEmployee: 0,
-    nssfEmployer: 0,
-    lst: 0,
-    voluntaryDeductions: 0,
-    loanRecoveries: 0,
-    otherDeductions: 0,
-    netPay: 0,
-    periodsProcessed: 0,
-    lastProcessedPeriod: ''
-  };
 }
 
 /**
@@ -1240,7 +1569,7 @@ async function getApprovedOvertimeForPeriod(
     orderBy('date', 'desc'),
   );
 
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => {
     const data = d.data() as Record<string, unknown> & { date?: string | { toDate?: () => Date } };
     return {
@@ -1263,7 +1592,7 @@ async function getActiveLoanRecoveries(employeeId: string): Promise<LoanRecovery
     where('status', '==', 'active')
   );
 
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => ({
     id: d.id,
     ...d.data()
@@ -1277,23 +1606,12 @@ async function getActiveLoanRecoveries(employeeId: string): Promise<LoanRecovery
  * better to have a stamped row than to crash the whole calculation.
  */
 function toDateSafe(value: unknown): Date {
-  if (!value) return new Date();
-  if (value instanceof Date) return isNaN(value.getTime()) ? new Date() : value;
-  if (typeof value === 'string' || typeof value === 'number') {
-    const d = new Date(value);
-    return isNaN(d.getTime()) ? new Date() : d;
-  }
-  if (typeof value === 'object') {
-    const v = value as { toDate?: () => Date; seconds?: number };
-    if (typeof v.toDate === 'function') {
-      try {
-        const d = v.toDate();
-        if (d instanceof Date && !isNaN(d.getTime())) return d;
-      } catch { /* fall through */ }
-    }
-    if (typeof v.seconds === 'number') return new Date(v.seconds * 1000);
-  }
-  return new Date();
+  // Delegates to the shared coercion. `now` is a safe default when STAMPING
+  // a row, which is all this is used for — but it would be actively wrong
+  // for proration, where an unparseable joining date defaulting to today
+  // would prorate an existing employee as though they started this month.
+  // That is why proration uses toDateOrNull directly and handles null.
+  return toDateOrNull(value as Parameters<typeof toDateOrNull>[0]) ?? new Date();
 }
 
 /**
@@ -1324,7 +1642,7 @@ async function savePayroll(payroll: EmployeePayroll): Promise<void> {
  */
 export async function getPayroll(payrollId: string): Promise<EmployeePayroll | null> {
   const docRef = doc(db, PAYROLL_COLLECTION, payrollId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   
   if (!docSnap.exists()) return null;
   
@@ -1341,50 +1659,10 @@ export async function getPayroll(payrollId: string): Promise<EmployeePayroll | n
   } as EmployeePayroll;
 }
 
-/**
- * Get payroll history for employee
- */
-export async function getPayrollHistory(
-  employeeId: string,
-  options?: {
-    year?: number;
-    limitCount?: number;
-  }
-): Promise<EmployeePayroll[]> {
-  let q;
-  
-  if (options?.year) {
-    q = query(
-      collection(db, PAYROLL_COLLECTION),
-      where('employeeId', '==', employeeId),
-      where('year', '==', options.year),
-      orderBy('month', 'desc')
-    );
-  } else {
-    q = query(
-      collection(db, PAYROLL_COLLECTION),
-      where('employeeId', '==', employeeId),
-      orderBy('year', 'desc'),
-      orderBy('month', 'desc'),
-      firestoreLimit(options?.limitCount || 24)
-    );
-  }
-
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map(d => {
-    const data = d.data();
-    return {
-      id: d.id,
-      ...data,
-      periodStart: data.periodStart?.toDate?.() || data.periodStart,
-      periodEnd: data.periodEnd?.toDate?.() || data.periodEnd,
-      paymentDate: data.paymentDate?.toDate?.() || data.paymentDate,
-      calculatedAt: data.calculatedAt?.toDate?.() || data.calculatedAt,
-      createdAt: data.createdAt?.toDate?.() || data.createdAt,
-      updatedAt: data.updatedAt?.toDate?.() || data.updatedAt
-    };
-  }) as EmployeePayroll[];
-}
+// getPayrollHistory now lives in payroll-queries so the revision service can
+// use it without an import cycle (the calculator imports revisions to settle
+// arrears). Re-exported here so existing importers are unaffected.
+export { getPayrollHistory };
 
 /**
  * Get payroll records for a period
@@ -1402,7 +1680,7 @@ export async function getPayrollsForPeriod(
     orderBy('employeeName', 'asc')
   );
 
-  const snapshot = await getDocs(q);
+  const snapshot = await withTimeout(getDocs(q), 'Load');
   return snapshot.docs.map(d => {
     const data = d.data();
     return {
@@ -1634,7 +1912,7 @@ async function updateLoanRecoveryAfterPayment(
   payrollId: string,
 ): Promise<void> {
   const docRef = doc(db, LOAN_COLLECTION, loanId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
 
   if (!docSnap.exists()) return;
 
@@ -1673,7 +1951,7 @@ async function updateLoanRecoveryAfterPayment(
  */
 async function reverseLoanRecovery(loanId: string, payrollId: string): Promise<void> {
   const docRef = doc(db, LOAN_COLLECTION, loanId);
-  const docSnap = await getDoc(docRef);
+  const docSnap = await withTimeout(getDoc(docRef), 'Load');
   if (!docSnap.exists()) return;
 
   const loan = docSnap.data() as LoanRecovery;

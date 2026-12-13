@@ -27,6 +27,7 @@ import {
 import { Badge } from '@/core/components/ui/badge';
 
 import { useMonthlyPayrollRuns } from '../hooks/useMonthlyPayrollRuns';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 interface Props {
   open: boolean;
@@ -66,10 +67,10 @@ export function GenerateMonthlyRunDialog({ open, onOpenChange }: Props) {
     setError(null);
     (async () => {
       try {
-        const snap = await getDocs(query(
-          collection(db, 'subsidiaries'),
-          where('status', '==', 'active'),
-        ));
+        const snap = await withTimeout(getDocs(query(
+                  collection(db, 'subsidiaries'),
+                  where('status', '==', 'active'),
+                )), 'Load');
         let subs: SubsidiaryPreview[] = snap.docs.map(d => {
           const data = d.data() as { name?: string };
           return { id: d.id, name: data.name || d.id };

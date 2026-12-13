@@ -105,7 +105,13 @@ export interface SalaryAdvance {
   recoveryHistory: Array<{
     month: string;
     amount: number;
+    /** Set when a payroll run recovered it; absent on a manual entry. */
     payrollId?: string;
+    /** 'manual' = recorded by hand (paid outside payroll); default payroll. */
+    source?: 'payroll' | 'manual';
+    recordedBy?: string;
+    reference?: string;
+    note?: string;
     date: Date | Timestamp;
   }>;
   

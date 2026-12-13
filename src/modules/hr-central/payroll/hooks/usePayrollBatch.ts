@@ -11,6 +11,8 @@ import {
   createPayrollBatch,
   calculateBatch,
   recalculateBatch,
+  lockBatchPeriod,
+  unlockBatchPeriod,
   submitForReview,
   processApproval,
   processPayments,
@@ -45,6 +47,10 @@ interface UsePayrollBatchReturn {
   createBatch: (input: CreatePayrollBatchInput) => Promise<PayrollBatch | null>;
   calculate: () => Promise<void>;
   recalculate: () => Promise<void>;
+  /** Lock the period against recalculation once its figures are reconciled. */
+  lockPeriod: (reason?: string) => Promise<void>;
+  /** Release the lock. A reason is mandatory — this precedes restating signed-off figures. */
+  unlockPeriod: (reason: string) => Promise<void>;
   submitForReview: () => Promise<void>;
   approve: (comments?: string) => Promise<void>;
   reject: (comments: string) => Promise<void>;
@@ -179,6 +185,39 @@ export function usePayrollBatch(
     } finally {
       setIsCalculating(false);
       setCalculationProgress(null);
+    }
+  }, [batch, userId, userName]);
+
+  // Period lock — see assertPeriodUnlocked in payroll-batch.service.
+  const lockPeriodFn = useCallback(async (reason?: string) => {
+    if (!batch || !userId) return;
+
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const result = await lockBatchPeriod(batch.id, userId, userName, reason);
+      setBatch(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to lock period');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [batch, userId, userName]);
+
+  const unlockPeriodFn = useCallback(async (reason: string) => {
+    if (!batch || !userId) return;
+
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const result = await unlockBatchPeriod(batch.id, userId, userName, reason);
+      setBatch(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to unlock period');
+    } finally {
+      setIsLoading(false);
     }
   }, [batch, userId, userName]);
 
@@ -369,6 +408,8 @@ export function usePayrollBatch(
     createBatch: createBatchFn,
     calculate: calculateFn,
     recalculate: recalculateFn,
+    lockPeriod: lockPeriodFn,
+    unlockPeriod: unlockPeriodFn,
     submitForReview: submitForReviewFn,
     approve: approveFn,
     reject: rejectFn,

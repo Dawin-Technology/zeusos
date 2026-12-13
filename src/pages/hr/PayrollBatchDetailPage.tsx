@@ -38,6 +38,8 @@ export function PayrollBatchDetailPage() {
     isCalculating,
     calculate,
     recalculate,
+    lockPeriod,
+    unlockPeriod,
     submitForReview,
     approve,
     reject,
@@ -135,6 +137,8 @@ export function PayrollBatchDetailPage() {
         onDownloadPayslips={handleDownloadPayslips}
         onDownloadReport={() => { /* wired in next iteration */ }}
         onReverse={reverse}
+        onLockPeriod={lockPeriod}
+        onUnlockPeriod={unlockPeriod}
       />
 
       {/* The Employees tab in PayrollBatchDetail is a stub; we render

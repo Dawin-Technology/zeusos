@@ -23,6 +23,7 @@ import {
   Font,
 } from '@react-pdf/renderer';
 import { format } from 'date-fns';
+import type { FormatOverlay } from './payrollFormat';
 
 // ============================================================================
 // FONT REGISTRATION - Outfit Font Family
@@ -159,7 +160,7 @@ const formatPeriod = (period: string): string => {
 // PDF STYLES
 // ============================================================================
 
-const colors = {
+const BASE_COLORS = {
   primary: '#2196F3', // HR Blue
   text: '#333333',
   textLight: '#666666',
@@ -173,7 +174,10 @@ const colors = {
   violet: '#8B5CF6',
 };
 
-const styles = StyleSheet.create({
+/** The styles in one accent: HR blue, or the report format's (Settings → Report formats → Payroll). */
+function makeStyles(primary: string) {
+  const colors = { ...BASE_COLORS, primary };
+  return StyleSheet.create({
   // Page Layout
   page: {
     padding: 40,
@@ -441,12 +445,16 @@ const styles = StyleSheet.create({
   colDeductions: { width: '13%', textAlign: 'right' },
   colNet: { width: '15%', textAlign: 'right' },
 });
+}
+
+const DEFAULT_STYLES = makeStyles(BASE_COLORS.primary);
 
 // ============================================================================
 // PAYSLIP PDF DOCUMENT
 // ============================================================================
 
-export function PayslipPDFDocument({ data }: { data: PayslipData }) {
+export function PayslipPDFDocument({ data, brand = {} }: { data: PayslipData; brand?: FormatOverlay }) {
+  const styles = brand.accent ? makeStyles(brand.accent) : DEFAULT_STYLES;
   const { employee, period, earnings, deductions, grossPay, totalDeductions, netPay, employerNssf, subsidiaryAllocations } = data;
   const showAllocations = Array.isArray(subsidiaryAllocations) && subsidiaryAllocations.length > 0;
 
@@ -550,15 +558,15 @@ export function PayslipPDFDocument({ data }: { data: PayslipData }) {
             <View style={styles.tableContainer}>
               <View style={styles.tableRow}>
                 <Text style={styles.tableLabel}>PAYE (Income Tax)</Text>
-                <Text style={[styles.tableValue, { color: colors.orange }]}>{formatCurrency(deductions.paye)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.orange }]}>{formatCurrency(deductions.paye)}</Text>
               </View>
               <View style={[styles.tableRow, styles.tableRowAlt]}>
                 <Text style={styles.tableLabel}>NSSF (Employee 5%)</Text>
-                <Text style={[styles.tableValue, { color: colors.cyan }]}>{formatCurrency(deductions.nssf)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.cyan }]}>{formatCurrency(deductions.nssf)}</Text>
               </View>
               <View style={styles.tableRow}>
                 <Text style={styles.tableLabel}>LST (Local Service Tax)</Text>
-                <Text style={[styles.tableValue, { color: colors.violet }]}>{formatCurrency(deductions.lst)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.violet }]}>{formatCurrency(deductions.lst)}</Text>
               </View>
               {deductions.otherDeductions && deductions.otherDeductions > 0 && (
                 <View style={[styles.tableRow, styles.tableRowAlt]}>
@@ -568,7 +576,7 @@ export function PayslipPDFDocument({ data }: { data: PayslipData }) {
               )}
               <View style={styles.tableTotalRow}>
                 <Text style={styles.tableTotalLabel}>Total Deductions</Text>
-                <Text style={[styles.tableTotalValue, { color: colors.red }]}>{formatCurrency(totalDeductions)}</Text>
+                <Text style={[styles.tableTotalValue, { color: BASE_COLORS.red }]}>{formatCurrency(totalDeductions)}</Text>
               </View>
             </View>
           </View>
@@ -608,7 +616,7 @@ export function PayslipPDFDocument({ data }: { data: PayslipData }) {
                 {a.isHost ? '  (employer of record)' : ''}
               </Text>
             ))}
-            <Text style={[styles.allocationLine, { marginTop: 4, fontStyle: 'italic' }]}>
+            <Text style={[styles.allocationLine, { marginTop: 4 }]}>
               For internal cost accounting only. Net pay shown above is the full amount payable.
             </Text>
           </View>
@@ -617,7 +625,7 @@ export function PayslipPDFDocument({ data }: { data: PayslipData }) {
         {/* Footer */}
         <View style={styles.footer} fixed>
           <Text style={styles.footerText}>Generated on {format(new Date(), 'dd MMM yyyy, HH:mm')}</Text>
-          <Text style={styles.footerText}>This is a computer-generated document.</Text>
+          <Text style={styles.footerText}>{brand.footerLeft || 'This is a computer-generated document.'}</Text>
         </View>
       </Page>
     </Document>
@@ -628,7 +636,8 @@ export function PayslipPDFDocument({ data }: { data: PayslipData }) {
 // PAYROLL REPORT PDF DOCUMENT (Summary for all employees)
 // ============================================================================
 
-export function PayrollReportPDFDocument({ data }: { data: PayrollReportData }) {
+export function PayrollReportPDFDocument({ data, brand = {} }: { data: PayrollReportData; brand?: FormatOverlay }) {
+  const styles = brand.accent ? makeStyles(brand.accent) : DEFAULT_STYLES;
   const { period, generatedAt, employees, totals, companyInfo } = data;
 
   return (
@@ -649,21 +658,21 @@ export function PayrollReportPDFDocument({ data }: { data: PayrollReportData }) 
 
         {/* Summary Cards */}
         <View style={{ flexDirection: 'row', marginBottom: 20, gap: 10 }}>
-          <View style={{ flex: 1, padding: 12, backgroundColor: colors.background, borderLeftWidth: 3, borderLeftColor: colors.primary }}>
-            <Text style={{ fontSize: 8, color: colors.textLight }}>TOTAL EMPLOYEES</Text>
+          <View style={{ flex: 1, padding: 12, backgroundColor: BASE_COLORS.background, borderLeftWidth: 3, borderLeftColor: (brand.accent || BASE_COLORS.primary) }}>
+            <Text style={{ fontSize: 8, color: BASE_COLORS.textLight }}>TOTAL EMPLOYEES</Text>
             <Text style={{ fontSize: 16, fontWeight: 700 }}>{employees.length}</Text>
           </View>
-          <View style={{ flex: 1, padding: 12, backgroundColor: colors.background, borderLeftWidth: 3, borderLeftColor: colors.green }}>
-            <Text style={{ fontSize: 8, color: colors.textLight }}>GROSS PAYROLL</Text>
+          <View style={{ flex: 1, padding: 12, backgroundColor: BASE_COLORS.background, borderLeftWidth: 3, borderLeftColor: BASE_COLORS.green }}>
+            <Text style={{ fontSize: 8, color: BASE_COLORS.textLight }}>GROSS PAYROLL</Text>
             <Text style={{ fontSize: 14, fontWeight: 700 }}>{formatCurrency(totals.grossPay)}</Text>
           </View>
-          <View style={{ flex: 1, padding: 12, backgroundColor: colors.background, borderLeftWidth: 3, borderLeftColor: colors.red }}>
-            <Text style={{ fontSize: 8, color: colors.textLight }}>TOTAL DEDUCTIONS</Text>
-            <Text style={{ fontSize: 14, fontWeight: 700, color: colors.red }}>{formatCurrency(totals.totalDeductions)}</Text>
+          <View style={{ flex: 1, padding: 12, backgroundColor: BASE_COLORS.background, borderLeftWidth: 3, borderLeftColor: BASE_COLORS.red }}>
+            <Text style={{ fontSize: 8, color: BASE_COLORS.textLight }}>TOTAL DEDUCTIONS</Text>
+            <Text style={{ fontSize: 14, fontWeight: 700, color: BASE_COLORS.red }}>{formatCurrency(totals.totalDeductions)}</Text>
           </View>
-          <View style={{ flex: 1, padding: 12, backgroundColor: colors.background, borderLeftWidth: 3, borderLeftColor: colors.primary }}>
-            <Text style={{ fontSize: 8, color: colors.textLight }}>NET PAYROLL</Text>
-            <Text style={{ fontSize: 14, fontWeight: 700, color: colors.green }}>{formatCurrency(totals.netPay)}</Text>
+          <View style={{ flex: 1, padding: 12, backgroundColor: BASE_COLORS.background, borderLeftWidth: 3, borderLeftColor: (brand.accent || BASE_COLORS.primary) }}>
+            <Text style={{ fontSize: 8, color: BASE_COLORS.textLight }}>NET PAYROLL</Text>
+            <Text style={{ fontSize: 14, fontWeight: 700, color: BASE_COLORS.green }}>{formatCurrency(totals.netPay)}</Text>
           </View>
         </View>
 
@@ -682,14 +691,14 @@ export function PayrollReportPDFDocument({ data }: { data: PayrollReportData }) 
 
           {/* Table Rows */}
           {employees.map((emp, index) => (
-            <View key={emp.employee.id} style={[styles.reportTableRow, index % 2 === 1 && { backgroundColor: colors.background }] as any}>
+            <View key={emp.employee.id} style={[styles.reportTableRow, index % 2 === 1 && { backgroundColor: BASE_COLORS.background }] as any}>
               <Text style={[styles.reportTableCell, styles.colName]}>{emp.employee.name}</Text>
               <Text style={[styles.reportTableCellRight, styles.colGross]}>{formatCurrency(emp.grossPay)}</Text>
-              <Text style={[styles.reportTableCellRight, styles.colPaye, { color: colors.orange }]}>-{formatCurrency(emp.deductions.paye)}</Text>
-              <Text style={[styles.reportTableCellRight, styles.colNssf, { color: colors.cyan }]}>-{formatCurrency(emp.deductions.nssf)}</Text>
-              <Text style={[styles.reportTableCellRight, styles.colLst, { color: colors.violet }]}>-{formatCurrency(emp.deductions.lst)}</Text>
-              <Text style={[styles.reportTableCellRight, styles.colDeductions, { color: colors.red }]}>-{formatCurrency(emp.totalDeductions)}</Text>
-              <Text style={[styles.reportTableCellRight, styles.colNet, { color: colors.green, fontWeight: 600 }]}>{formatCurrency(emp.netPay)}</Text>
+              <Text style={[styles.reportTableCellRight, styles.colPaye, { color: BASE_COLORS.orange }]}>-{formatCurrency(emp.deductions.paye)}</Text>
+              <Text style={[styles.reportTableCellRight, styles.colNssf, { color: BASE_COLORS.cyan }]}>-{formatCurrency(emp.deductions.nssf)}</Text>
+              <Text style={[styles.reportTableCellRight, styles.colLst, { color: BASE_COLORS.violet }]}>-{formatCurrency(emp.deductions.lst)}</Text>
+              <Text style={[styles.reportTableCellRight, styles.colDeductions, { color: BASE_COLORS.red }]}>-{formatCurrency(emp.totalDeductions)}</Text>
+              <Text style={[styles.reportTableCellRight, styles.colNet, { color: BASE_COLORS.green, fontWeight: 600 }]}>{formatCurrency(emp.netPay)}</Text>
             </View>
           ))}
 
@@ -697,11 +706,11 @@ export function PayrollReportPDFDocument({ data }: { data: PayrollReportData }) 
           <View style={styles.reportTotalsRow}>
             <Text style={[styles.reportTotalsCell, styles.colName]}>TOTAL ({employees.length} employees)</Text>
             <Text style={[styles.reportTotalsCell, styles.colGross, { textAlign: 'right' }]}>{formatCurrency(totals.grossPay)}</Text>
-            <Text style={[styles.reportTotalsCell, styles.colPaye, { textAlign: 'right', color: colors.orange }]}>-{formatCurrency(totals.totalPaye)}</Text>
-            <Text style={[styles.reportTotalsCell, styles.colNssf, { textAlign: 'right', color: colors.cyan }]}>-{formatCurrency(totals.totalNssf)}</Text>
-            <Text style={[styles.reportTotalsCell, styles.colLst, { textAlign: 'right', color: colors.violet }]}>-{formatCurrency(totals.totalLst)}</Text>
-            <Text style={[styles.reportTotalsCell, styles.colDeductions, { textAlign: 'right', color: colors.red }]}>-{formatCurrency(totals.totalDeductions)}</Text>
-            <Text style={[styles.reportTotalsCell, styles.colNet, { textAlign: 'right', color: colors.green }]}>{formatCurrency(totals.netPay)}</Text>
+            <Text style={[styles.reportTotalsCell, styles.colPaye, { textAlign: 'right', color: BASE_COLORS.orange }]}>-{formatCurrency(totals.totalPaye)}</Text>
+            <Text style={[styles.reportTotalsCell, styles.colNssf, { textAlign: 'right', color: BASE_COLORS.cyan }]}>-{formatCurrency(totals.totalNssf)}</Text>
+            <Text style={[styles.reportTotalsCell, styles.colLst, { textAlign: 'right', color: BASE_COLORS.violet }]}>-{formatCurrency(totals.totalLst)}</Text>
+            <Text style={[styles.reportTotalsCell, styles.colDeductions, { textAlign: 'right', color: BASE_COLORS.red }]}>-{formatCurrency(totals.totalDeductions)}</Text>
+            <Text style={[styles.reportTotalsCell, styles.colNet, { textAlign: 'right', color: BASE_COLORS.green }]}>{formatCurrency(totals.netPay)}</Text>
           </View>
         </View>
 
@@ -712,19 +721,19 @@ export function PayrollReportPDFDocument({ data }: { data: PayrollReportData }) 
             <View style={styles.tableContainer}>
               <View style={styles.tableRow}>
                 <Text style={styles.tableLabel}>PAYE (Income Tax) - URA</Text>
-                <Text style={[styles.tableValue, { color: colors.orange }]}>{formatCurrency(totals.totalPaye)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.orange }]}>{formatCurrency(totals.totalPaye)}</Text>
               </View>
               <View style={[styles.tableRow, styles.tableRowAlt]}>
                 <Text style={styles.tableLabel}>NSSF (Employee 5%)</Text>
-                <Text style={[styles.tableValue, { color: colors.cyan }]}>{formatCurrency(totals.totalNssf)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.cyan }]}>{formatCurrency(totals.totalNssf)}</Text>
               </View>
               <View style={styles.tableRow}>
                 <Text style={styles.tableLabel}>NSSF (Employer 10%)</Text>
-                <Text style={[styles.tableValue, { color: colors.cyan }]}>{formatCurrency(totals.employerNssf)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.cyan }]}>{formatCurrency(totals.employerNssf)}</Text>
               </View>
               <View style={[styles.tableRow, styles.tableRowAlt]}>
                 <Text style={styles.tableLabel}>LST (Local Service Tax) - KCCA</Text>
-                <Text style={[styles.tableValue, { color: colors.violet }]}>{formatCurrency(totals.totalLst)}</Text>
+                <Text style={[styles.tableValue, { color: BASE_COLORS.violet }]}>{formatCurrency(totals.totalLst)}</Text>
               </View>
               <View style={styles.tableTotalRow}>
                 <Text style={styles.tableTotalLabel}>Total Statutory Remittances</Text>
@@ -737,7 +746,7 @@ export function PayrollReportPDFDocument({ data }: { data: PayrollReportData }) 
         {/* Footer */}
         <View style={styles.footer} fixed>
           <Text style={styles.footerText}>Generated on {format(generatedAt, 'dd MMM yyyy, HH:mm')}</Text>
-          <Text style={styles.footerText}>Zeus Group - Confidential Payroll Document</Text>
+          <Text style={styles.footerText}>{brand.footerLeft || 'Zeus Group - Confidential Payroll Document'}</Text>
         </View>
       </Page>
     </Document>
@@ -753,7 +762,8 @@ export const payrollPdfService = {
    * Generate individual payslip PDF blob
    */
   async generatePayslipBlob(data: PayslipData): Promise<Blob> {
-    const document = <PayslipPDFDocument data={data} />;
+    const brand: FormatOverlay = {};
+    const document = <PayslipPDFDocument data={data} brand={brand} />;
     return await pdf(document).toBlob();
   },
 
@@ -777,7 +787,8 @@ export const payrollPdfService = {
    * Generate payroll report PDF blob
    */
   async generateReportBlob(data: PayrollReportData): Promise<Blob> {
-    const document = <PayrollReportPDFDocument data={data} />;
+    const brand: FormatOverlay = {};
+    const document = <PayrollReportPDFDocument data={data} brand={brand} />;
     return await pdf(document).toBlob();
   },
 

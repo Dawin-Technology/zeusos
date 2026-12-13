@@ -11,6 +11,7 @@
 import { useEffect, useState } from 'react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db } from '@/shared/services/firebase/firestore';
+import { withTimeout } from '@/shared/utils/withTimeout';
 
 export interface SubsidiarySummary {
   id: string;
@@ -29,12 +30,12 @@ async function fetchSubsidiaries(): Promise<SubsidiarySummary[]> {
     // not (some seed data predates the field).
     let snap;
     try {
-      snap = await getDocs(query(collection(db, 'subsidiaries'), where('active', '==', true)));
+      snap = await withTimeout(getDocs(query(collection(db, 'subsidiaries'), where('active', '==', true))), 'Load');
       if (snap.empty) {
-        snap = await getDocs(collection(db, 'subsidiaries'));
+        snap = await withTimeout(getDocs(collection(db, 'subsidiaries')), 'Load');
       }
     } catch {
-      snap = await getDocs(collection(db, 'subsidiaries'));
+      snap = await withTimeout(getDocs(collection(db, 'subsidiaries')), 'Load');
     }
     const list: SubsidiarySummary[] = snap.docs.map(d => {
       const data = d.data() as { name?: string; code?: string };

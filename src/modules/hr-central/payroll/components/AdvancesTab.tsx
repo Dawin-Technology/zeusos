@@ -15,6 +15,7 @@ import {
   Wallet,
   Pencil,
   Trash2,
+  CalendarClock,
 } from 'lucide-react';
 import { useUserModules } from '@/hooks/useUserModules';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/core/components/ui/card';
@@ -47,6 +48,7 @@ import {
 } from '@/core/components/ui/table';
 import { Progress } from '@/core/components/ui/progress';
 import { useAdvances } from '../hooks/usePayrollRecords';
+import { AdvanceScheduleDialog } from './AdvanceScheduleDialog';
 import type {
   AdvanceStatus,
   CreateAdvanceInput,
@@ -84,7 +86,7 @@ function toMonthInput(value: string | null | undefined): string {
 }
 
 export function AdvancesTab({ employees }: AdvancesTabProps) {
-  const { advances, loading, createAdvance, approveAdvance, disburseAdvance, updateAdvance, deleteAdvance, refetch: _refetch } = useAdvances();
+  const { advances, loading, createAdvance, approveAdvance, disburseAdvance, updateAdvance, recordManualRecovery, deleteAdvance, refetch: _refetch } = useAdvances();
   const { isAdmin } = useUserModules();
   const today = format(new Date(), 'yyyy-MM-dd');
   const thisMonth = format(new Date(), 'yyyy-MM');
@@ -93,6 +95,10 @@ export function AdvancesTab({ employees }: AdvancesTabProps) {
   const [showApproveDialog, setShowApproveDialog] = useState<SalaryAdvance | null>(null);
   const [showDisburseDialog, setShowDisburseDialog] = useState<SalaryAdvance | null>(null);
   const [showEditDialog, setShowEditDialog] = useState<SalaryAdvance | null>(null);
+  const [showScheduleDialog, setShowScheduleDialog] = useState<SalaryAdvance | null>(null);
+  const [showRecoveryDialog, setShowRecoveryDialog] = useState<SalaryAdvance | null>(null);
+  const [recoveryData, setRecoveryData] = useState({ amount: '', month: thisMonth, reference: '', note: '' });
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<Partial<CreateAdvanceInput>>({
     repaymentMonths: 3,
@@ -171,6 +177,33 @@ export function AdvancesTab({ employees }: AdvancesTabProps) {
       setShowApproveDialog(null);
     } catch (error) {
       console.error('Failed to approve advance:', error);
+    }
+  };
+
+  const openRecoveryDialog = (advance: SalaryAdvance) => {
+    setRecoveryError(null);
+    setRecoveryData({
+      amount: String(Math.min(advance.monthlyDeduction, advance.balanceRemaining) || ''),
+      month: advance.lastRecoveryMonth && advance.lastRecoveryMonth < thisMonth ? thisMonth : (advance.recoveryStartMonth || thisMonth),
+      reference: '',
+      note: '',
+    });
+    setShowRecoveryDialog(advance);
+  };
+
+  const handleRecordRecovery = async () => {
+    if (!showRecoveryDialog) return;
+    setRecoveryError(null);
+    try {
+      await recordManualRecovery(showRecoveryDialog.id, {
+        amount: Number(recoveryData.amount),
+        month: recoveryData.month,
+        reference: recoveryData.reference,
+        note: recoveryData.note,
+      });
+      setShowRecoveryDialog(null);
+    } catch (error) {
+      setRecoveryError(error instanceof Error ? error.message : 'Failed to record recovery');
     }
   };
 
@@ -334,6 +367,28 @@ export function AdvancesTab({ employees }: AdvancesTabProps) {
                           {advance.status === 'approved' && (
                             <Button size="sm" variant="outline" onClick={() => setShowDisburseDialog(advance)}>
                               Disburse
+                            </Button>
+                          )}
+                          {(advance.status === 'disbursed' ||
+                            advance.status === 'partially_recovered' ||
+                            advance.status === 'fully_recovered') && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setShowScheduleDialog(advance)}
+                              title="View amortisation schedule"
+                            >
+                              <CalendarClock className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {(advance.status === 'disbursed' || advance.status === 'partially_recovered') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openRecoveryDialog(advance)}
+                              title="Record a recovery made outside payroll (hand-prepared sheet, cash repayment)"
+                            >
+                              Record recovery
                             </Button>
                           )}
                           {advance.status !== 'fully_recovered' && advance.status !== 'rejected' && advance.status !== 'cancelled' && (
@@ -751,6 +806,90 @@ export function AdvancesTab({ employees }: AdvancesTabProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Amortisation Schedule Dialog */}
+      {/* Record a recovery made outside payroll */}
+      <Dialog open={!!showRecoveryDialog} onOpenChange={(open) => { if (!open) setShowRecoveryDialog(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Record recovery outside payroll</DialogTitle>
+            <DialogDescription>
+              Use this when the deduction was already taken on a hand-prepared payroll, or the
+              employee repaid directly. The balance drops now and the next payroll run will not
+              deduct it again.
+            </DialogDescription>
+          </DialogHeader>
+          {showRecoveryDialog && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div>
+                  <p className="text-muted-foreground">Employee</p>
+                  <p className="font-medium">{showRecoveryDialog.employeeName}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">Outstanding</p>
+                  <p className="font-medium">{formatCurrency(showRecoveryDialog.balanceRemaining)}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-sm font-medium">Amount recovered</label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={showRecoveryDialog.balanceRemaining}
+                    value={recoveryData.amount}
+                    onChange={(e) => setRecoveryData(prev => ({ ...prev, amount: e.target.value }))}
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <label className="text-sm font-medium">Payroll month it was taken from</label>
+                  <Input
+                    type="month"
+                    value={recoveryData.month}
+                    onChange={(e) => setRecoveryData(prev => ({ ...prev, month: e.target.value }))}
+                    className="mt-1"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-sm font-medium">Reference (optional)</label>
+                <Input
+                  value={recoveryData.reference}
+                  onChange={(e) => setRecoveryData(prev => ({ ...prev, reference: e.target.value }))}
+                  placeholder="e.g. August 2026 payroll sheet, receipt no."
+                  className="mt-1"
+                />
+              </div>
+              <div>
+                <label className="text-sm font-medium">Note (optional)</label>
+                <Textarea
+                  value={recoveryData.note}
+                  onChange={(e) => setRecoveryData(prev => ({ ...prev, note: e.target.value }))}
+                  rows={2}
+                  className="mt-1"
+                />
+              </div>
+              {recoveryError && <p className="text-sm text-red-600">{recoveryError}</p>}
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowRecoveryDialog(null)}>Cancel</Button>
+            <Button
+              onClick={handleRecordRecovery}
+              disabled={!recoveryData.amount || Number(recoveryData.amount) <= 0 || !/^\d{4}-\d{2}$/.test(recoveryData.month)}
+            >
+              Record recovery
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AdvanceScheduleDialog
+        advance={showScheduleDialog}
+        onClose={() => setShowScheduleDialog(null)}
+      />
     </div>
   );
 }

@@ -217,6 +217,9 @@ const EmployeeEditPage = lazyWithRetry(() => import('@/pages/hr/EmployeeEditPage
 const LeaveManagementPage = lazyWithRetry(() => import('@/pages/hr/LeaveManagementPage'));
 const LeaveRequestFormPage = lazyWithRetry(() => import('@/pages/hr/LeaveRequestFormPage'));
 const PayrollPage = lazyWithRetry(() => import('@/pages/hr/PayrollPage'));
+const PayrollBatchListPage = lazyWithRetry(() => import('@/pages/hr/PayrollBatchListPage'));
+const PayrollBatchDetailPage = lazyWithRetry(() => import('@/pages/hr/PayrollBatchDetailPage'));
+const MonthlyPayrollRunDetailPage = lazyWithRetry(() => import('@/pages/hr/MonthlyPayrollRunDetailPage'));
 const OrgStructurePage = lazyWithRetry(() => import('@/pages/hr/OrgStructurePage'));
 
 // Phase 6.UI.A — Role Profile + Role Assignment admin (PR 6). All
@@ -451,7 +454,11 @@ export const router = createBrowserRouter([
           { path: 'employees/:employeeId/edit', element: <ParentOrgGuard><EmployeeEditPage /></ParentOrgGuard> },
           { path: 'leave',                   element: <ParentOrgGuard><LeaveManagementPage /></ParentOrgGuard> },
           { path: 'leave/new',               element: <ParentOrgGuard><LeaveRequestFormPage /></ParentOrgGuard> },
+          // Payroll is HR's and finance's; the rules refuse anyone else.
           { path: 'payroll',                 element: <PayrollPage /> },
+          { path: 'payroll/batches',         element: <PayrollBatchListPage /> },
+          { path: 'payroll/batches/:batchId', element: <PayrollBatchDetailPage /> },
+          { path: 'payroll/monthly-runs/:runId', element: <MonthlyPayrollRunDetailPage /> },
           { path: 'org-structure',           element: <OrgStructurePage /> },
           // Phase 6.UI.A — Role Profile + Role Assignment admin (PR 6).
           { path: 'role-profiles',                  element: <ParentOrgGuard><RoleProfilesListPage /></ParentOrgGuard> },

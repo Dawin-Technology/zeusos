@@ -40,7 +40,11 @@ interface UseAttendanceReturn {
   createRecord: (input: CreateAttendanceInput, employeeName: string) => Promise<AttendanceRecord>;
   updateRecord: (id: string, updates: Partial<CreateAttendanceInput>) => Promise<void>;
   deleteRecord: (id: string) => Promise<void>;
-  getEmployeeSummary: (employeeId: string, employeeName: string) => Promise<AttendanceSummary>;
+  getEmployeeSummary: (
+    employeeId: string,
+    employeeName: string,
+    schedule?: import('../../utils/work-schedule.utils').ScheduleLike,
+  ) => Promise<AttendanceSummary>;
   upsertMatrix: (
     cells: Array<{ employeeId: string; date: string; status: AttendanceStatus; notes?: string; hoursWorked?: number }>,
     employeeMap: Record<string, string>,
@@ -92,9 +96,13 @@ export function useAttendance(filters?: AttendanceFilters, period?: string): Use
     setRecords(prev => prev.filter(r => r.id !== id));
   }, []);
 
-  const getEmployeeSummary = useCallback(async (employeeId: string, employeeName: string) => {
+  const getEmployeeSummary = useCallback(async (
+    employeeId: string,
+    employeeName: string,
+    schedule?: import('../../utils/work-schedule.utils').ScheduleLike,
+  ) => {
     const currentPeriod = period || format(new Date(), 'yyyy-MM');
-    return attendanceService.getEmployeeSummary(employeeId, employeeName, currentPeriod);
+    return attendanceService.getEmployeeSummary(employeeId, employeeName, currentPeriod, schedule);
   }, [period]);
 
   const upsertMatrix = useCallback(async (
@@ -134,6 +142,7 @@ interface UseAdvancesReturn {
   disburseAdvance: (advanceId: string, method: SalaryAdvance['disbursementMethod'], reference?: string, startMonth?: string, disbursedAt?: string) => Promise<void>;
   updateAdvance: (advanceId: string, patch: import('../types/payroll-records.types').UpdateAdvanceInput) => Promise<void>;
   recordRecovery: (advanceId: string, amount: number, month: string, payrollId?: string) => Promise<void>;
+  recordManualRecovery: (advanceId: string, input: { amount: number; month: string; reference?: string; note?: string }) => Promise<void>;
   deleteAdvance: (advanceId: string) => Promise<void>;
   getEmployeeBalance: (employeeId: string) => Promise<number>;
 }
@@ -204,6 +213,14 @@ export function useAdvances(filters?: AdvanceFilters): UseAdvancesReturn {
     await fetchAdvances();
   }, [fetchAdvances]);
 
+  const recordManualRecovery = useCallback(async (
+    advanceId: string,
+    input: { amount: number; month: string; reference?: string; note?: string },
+  ) => {
+    await advanceService.recordManualRecovery(advanceId, input, userId);
+    await fetchAdvances();
+  }, [fetchAdvances, userId]);
+
   const deleteAdvance = useCallback(async (advanceId: string) => {
     await advanceService.delete(advanceId);
     setAdvances(prev => prev.filter(a => a.id !== advanceId));
@@ -223,6 +240,7 @@ export function useAdvances(filters?: AdvanceFilters): UseAdvancesReturn {
     disburseAdvance,
     updateAdvance,
     recordRecovery,
+    recordManualRecovery,
     deleteAdvance,
     getEmployeeBalance,
   };

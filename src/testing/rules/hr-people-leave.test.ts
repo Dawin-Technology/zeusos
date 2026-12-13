@@ -28,6 +28,19 @@ const LEAVE_HR_ONLY = [
   'team_calendar',
 ] as const;
 const LEAVE_OPEN_READ = ['leave_policies', 'public_holidays'] as const;
+const PAYROLL = [
+  'attendance',
+  'salaryAdvances',
+  'overtime',
+  'employeeDeductions',
+  'payrollBatches',
+  'monthlyPayrollRuns',
+  'payroll',
+  'payroll_ytd',
+  'loan_recoveries',
+  'payrollTaxConfig',
+  'salaryRevisions',
+] as const;
 
 beforeAll(async () => {
   env = await bootstrap();
@@ -42,7 +55,7 @@ beforeAll(async () => {
       employmentPeriods: [{ startDate: '2025-01-06' }],
     });
     await setDoc(doc(db, 'employees', 'emp-hr-1', 'audit', 'a1'), { action: 'created' });
-    for (const name of [...LEAVE_HR_ONLY, ...LEAVE_OPEN_READ]) {
+    for (const name of [...LEAVE_HR_ONLY, ...LEAVE_OPEN_READ, ...PAYROLL]) {
       await setDoc(doc(db, name, 'seed'), { employeeId: 'emp-hr-1', status: 'pending_approval' });
     }
   });
@@ -124,5 +137,31 @@ describe('leave', () => {
     const db = as(PARENT_ADMIN_UID);
     await assertFails(updateDoc(doc(db, 'leave_balance_history', 'seed'), { days: 99 }));
     await assertFails(deleteDoc(doc(db, 'leave_balance_history', 'seed')));
+  });
+});
+
+describe('payroll', () => {
+  test('parent-org staff read and write every payroll collection', async () => {
+    const db = as(PARENT_ADMIN_UID);
+    for (const name of PAYROLL) {
+      await assertSucceeds(getDoc(doc(db, name, 'seed')));
+      await assertSucceeds(setDoc(doc(db, name, 'new'), { employeeId: 'emp-hr-1' }));
+    }
+  });
+
+  test('a brand member reads no payslip, advance, deduction or tax table, and writes none', async () => {
+    const db = as(SUBSIDIARY_USER_UID);
+    for (const name of PAYROLL) {
+      await assertFails(getDoc(doc(db, name, 'seed')));
+      await assertFails(setDoc(doc(db, name, 'theirs'), { employeeId: 'emp-hr-1' }));
+      await assertFails(updateDoc(doc(db, name, 'seed'), { status: 'approved' }));
+    }
+  });
+
+  test('a batch, a run, a payslip and a salary revision are never deleted from a client', async () => {
+    const db = as(PARENT_ADMIN_UID);
+    for (const name of ['payrollBatches', 'monthlyPayrollRuns', 'payroll', 'salaryRevisions']) {
+      await assertFails(deleteDoc(doc(db, name, 'seed')));
+    }
   });
 });
