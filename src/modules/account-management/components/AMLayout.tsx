@@ -23,7 +23,6 @@ export function AMLayout() {
         subtitle="Clients, contracts, jobs and deliverable review (Zeus Group commercial core)"
         tabs={AM_TABS}
         accentColor="blue"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />

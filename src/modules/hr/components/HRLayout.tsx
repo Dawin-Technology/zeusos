@@ -67,8 +67,9 @@ export function HRLayout() {
         title="HR Central"
         subtitle="Human Resources Management"
         tabs={HR_TABS}
+        // The strip also links into Performance and Strategy; HR's own tabs are the ones to remember.
+        moduleKey="/hr"
         accentColor="blue"
-        className="lg:top-12" // Offset for desktop header height
       />
       <ModuleContentWrapper>
         <Outlet />

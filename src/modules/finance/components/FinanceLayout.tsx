@@ -43,7 +43,6 @@ export function FinanceLayout() {
         subtitle="Financial Management & Reporting"
         tabs={FINANCE_TABS}
         accentColor="green"
-        className="lg:top-12"
       />
       <ModuleContentWrapper>
         <Outlet />
