@@ -1,7 +1,6 @@
 /**
  * FreelancerContractForm — inline form for creating a contract on a talent
- * profile. Used from FreelancerContractsPage and (optionally) the contracts
- * tab on TalentProfilePage.
+ * profile. Used on the Contracts tab of the talent profile.
  *
  * The form takes the major-unit fee in the user-visible field and converts
  * to minor units before handing the value to the service layer (which

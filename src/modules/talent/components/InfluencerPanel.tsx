@@ -49,7 +49,7 @@ export function InfluencerPanel({ profile }: Props) {
   return (
     <div className="space-y-4" data-testid="influencer-panel">
       {/* Headline metrics */}
-      <section className="rounded border bg-card p-4">
+      <section className="rounded-xl border bg-card p-4">
         <h2 className="mb-3 text-sm font-medium">Reach</h2>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
           <div>
@@ -79,7 +79,7 @@ export function InfluencerPanel({ profile }: Props) {
 
       {/* Social handles */}
       {handles.length > 0 && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Social handles</h2>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -127,7 +127,7 @@ export function InfluencerPanel({ profile }: Props) {
 
       {/* Audience demographics */}
       {inf?.audienceDemographics && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Audience</h2>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
             {inf.audienceDemographics.primaryCountry && (
@@ -172,7 +172,7 @@ export function InfluencerPanel({ profile }: Props) {
 
       {/* Rate card */}
       {inf?.rateCard && Object.keys(inf.rateCard).length > 0 && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Rate card</h2>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
             {typeof inf.rateCard.postRateMinor === 'number' && (
@@ -217,7 +217,7 @@ export function InfluencerPanel({ profile }: Props) {
 
       {/* Manager / exclusivity */}
       {(inf?.managerContact || inf?.exclusivityNotes) && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Management</h2>
           {inf?.managerContact && (
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">

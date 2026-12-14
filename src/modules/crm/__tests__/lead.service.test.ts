@@ -70,6 +70,8 @@ vi.mock('firebase/firestore', () => {
     where: vi.fn(),
     orderBy: vi.fn(),
     serverTimestamp: vi.fn(() => '__SERVER_TS__'),
+    deleteField: vi.fn(() => '__DELETE__'),
+    onSnapshot: vi.fn(() => () => undefined),
   };
 });
 
@@ -80,6 +82,8 @@ import {
   logActivity,
   isValidStageTransition,
   allowedNextStages,
+  updateLead,
+  linkLeadToClient,
 } from '../services/lead.service';
 
 beforeEach(() => {
@@ -283,5 +287,55 @@ describe('logActivity', () => {
     });
     expect(a.kind).toBe('NOTE');
     expect(a.summary).toBe('First contact via referral');
+  });
+});
+
+describe('updateLead', () => {
+  const make = () =>
+    createLead({ name: 'Edit test', source: 'OUTBOUND', currency: 'UGX', orgId: 'org-default', createdBy: 'u1' });
+
+  it('writes the fields given, trimmed', async () => {
+    const l = await make();
+    await updateLead(l.id, { name: '  Stanbic rebrand ', estimatedValueMinor: 5_000_00, probability: 0.4 });
+    const after = await getLead(l.id);
+    expect(after?.name).toBe('Stanbic rebrand');
+    expect(after?.estimatedValueMinor).toBe(5_000_00);
+    expect(after?.probability).toBe(0.4);
+  });
+
+  it('removes a field that is cleared, rather than storing an empty string', async () => {
+    const l = await make();
+    await updateLead(l.id, { nextActionLabel: 'Call', nextActionDate: '2026-12-18' });
+    await updateLead(l.id, { nextActionLabel: '', nextActionDate: undefined });
+    expect(store.get(l.id)?.nextActionLabel).toBe('__DELETE__');
+    expect(store.get(l.id)?.nextActionDate).toBe('__DELETE__');
+  });
+
+  it('refuses an empty name and a probability outside 0..1', async () => {
+    const l = await make();
+    await expect(updateLead(l.id, { name: '  ' })).rejects.toThrow(/name is required/);
+    await expect(updateLead(l.id, { probability: 1.4 })).rejects.toThrow(/between 0 and 1/);
+  });
+
+  it('never changes the stage', async () => {
+    const l = await make();
+    await updateLead(l.id, { notes: 'Met at the summit' });
+    expect((await getLead(l.id))?.stage).toBe('PROSPECT');
+  });
+});
+
+describe('linkLeadToClient', () => {
+  it('records the client on a won lead and notes it on the timeline', async () => {
+    const l = await createLead({ name: 'Won', source: 'OUTBOUND', currency: 'UGX', orgId: 'org-default', createdBy: 'u1' });
+    await changeLeadStage(l.id, 'QUALIFIED', 'u1');
+    await changeLeadStage(l.id, 'PITCH', 'u1');
+    await changeLeadStage(l.id, 'WON', 'u1');
+    await linkLeadToClient(l.id, ' client-9 ', 'u1');
+    expect((await getLead(l.id))?.convertedClientId).toBe('client-9');
+  });
+
+  it('refuses a lead that is not won', async () => {
+    const l = await createLead({ name: 'Open', source: 'OUTBOUND', currency: 'UGX', orgId: 'org-default', createdBy: 'u1' });
+    await expect(linkLeadToClient(l.id, 'client-9', 'u1')).rejects.toThrow(/only a won lead/);
   });
 });

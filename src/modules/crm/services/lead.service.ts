@@ -21,6 +21,8 @@ import {
   getDoc,
   getDocs,
   updateDoc,
+  deleteField,
+  onSnapshot,
   query,
   where,
   orderBy,
@@ -93,6 +95,32 @@ export async function getLead(leadId: string): Promise<Lead | null> {
   return { id: snap.id, ...(snap.data() as Omit<Lead, 'id'>) };
 }
 
+/** Live read of one lead. `onData(null)` means there is no such lead. */
+export function subscribeLead(
+  leadId: string,
+  onData: (lead: Lead | null) => void,
+  onError: (err: Error) => void,
+): () => void {
+  return onSnapshot(
+    doc(db, LEADS_COLL, leadId),
+    (snap) => onData(snap.exists() ? { id: snap.id, ...(snap.data() as Omit<Lead, 'id'>) } : null),
+    onError,
+  );
+}
+
+/** Live read of a lead's activity timeline, newest first. */
+export function subscribeActivities(
+  leadId: string,
+  onData: (activities: LeadActivity[]) => void,
+  onError: (err: Error) => void,
+): () => void {
+  return onSnapshot(
+    query(collection(db, LEADS_COLL, leadId, ACTIVITIES_SUBCOLL), orderBy('performedAt', 'desc')),
+    (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LeadActivity, 'id'>) }))),
+    onError,
+  );
+}
+
 export async function listLeads(filters: {
   orgId: string;
   stage?: LeadStage;
@@ -117,17 +145,48 @@ export async function listLeads(filters: {
   return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Lead, 'id'>) }));
 }
 
-export async function updateLead(
-  leadId: string,
-  patch: Partial<Omit<Lead, 'id' | 'stage' | 'closedAt' | 'convertedClientId' | 'lostReason' | 'createdAt' | 'updatedAt'>>,
-): Promise<void> {
+/** Fields an edit may change. Stage, close date and the client link move only through their own functions. */
+export type LeadPatch = Partial<
+  Omit<Lead, 'id' | 'stage' | 'closedAt' | 'convertedClientId' | 'createdAt' | 'updatedAt' | 'createdBy' | 'orgId'>
+>;
+
+/**
+ * Edit a lead. A key present with `undefined` or an empty string CLEARS the
+ * field (Firestore refuses `undefined`, so it is written as a delete); a key
+ * that is absent is left alone.
+ */
+export async function updateLead(leadId: string, patch: LeadPatch): Promise<void> {
+  if ('name' in patch && !patch.name?.trim()) {
+    throw new Error('[lead] name is required');
+  }
+  if (typeof patch.probability === 'number' && (patch.probability < 0 || patch.probability > 1)) {
+    throw new Error('[lead] probability must be between 0 and 1');
+  }
+  const write: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined || value === null || value === '') write[key] = deleteField();
+    else write[key] = typeof value === 'string' ? value.trim() : value;
+  }
+  await updateDoc(doc(db, LEADS_COLL, leadId), write);
+}
+
+/**
+ * Record the client a won lead became. Only a WON lead can carry one: the
+ * funnel report counts a conversion as a win.
+ */
+export async function linkLeadToClient(leadId: string, clientId: string, performedBy: string): Promise<void> {
+  if (!clientId.trim()) throw new Error('[lead] clientId is required');
   const existing = await getLead(leadId);
   if (!existing) throw new Error(`[lead] ${leadId} not found`);
-
+  if (existing.stage !== 'WON') throw new Error('[lead] only a won lead can be linked to a client');
   await updateDoc(doc(db, LEADS_COLL, leadId), {
-    ...patch,
-    ...(patch.name ? { name: patch.name.trim() } : {}),
+    convertedClientId: clientId.trim(),
     updatedAt: serverTimestamp(),
+  });
+  await logActivity(leadId, {
+    kind: 'NOTE',
+    summary: 'Client record created from this deal',
+    performedBy,
   });
 }
 

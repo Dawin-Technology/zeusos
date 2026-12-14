@@ -55,5 +55,4 @@ export { ModelPanel } from './components/ModelPanel';
 export { default as TalentRosterPage } from './pages/TalentRosterPage';
 export { default as TalentCreatePage } from './pages/TalentCreatePage';
 export { default as TalentProfilePage } from './pages/TalentProfilePage';
-export { default as FreelancerContractsPage } from './pages/FreelancerContractsPage';
 export { default as TalentInvoicesPage } from './pages/TalentInvoicesPage';
