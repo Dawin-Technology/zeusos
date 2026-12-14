@@ -162,8 +162,8 @@ const ProductionJobDetailPage  = lazyWithRetry(() => import('@/modules/productio
 // ──────────────────────────────────────────────────────────────────────────
 const TalentRosterPage       = lazyWithRetry(() => import('@/modules/talent/pages/TalentRosterPage'));
 const TalentCreatePage       = lazyWithRetry(() => import('@/modules/talent/pages/TalentCreatePage'));
+const TalentContractsRedirect = lazyWithRetry(() => import('@/modules/talent/pages/TalentContractsRedirect'));
 const TalentProfilePage      = lazyWithRetry(() => import('@/modules/talent/pages/TalentProfilePage'));
-const FreelancerContractsPage = lazyWithRetry(() => import('@/modules/talent/pages/FreelancerContractsPage'));
 const TalentInvoicesPage     = lazyWithRetry(() => import('@/modules/talent/pages/TalentInvoicesPage'));
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -775,7 +775,8 @@ export const router = createBrowserRouter([
       { path: 'talent/new',                  element: <PageWrapper><ModuleContentWrapper><TalentCreatePage /></ModuleContentWrapper></PageWrapper> },
       { path: 'talent/invoices',             element: <PageWrapper><ModuleContentWrapper><TalentInvoicesPage /></ModuleContentWrapper></PageWrapper> },
       { path: 'talent/:profileId',           element: <PageWrapper><ModuleContentWrapper><TalentProfilePage /></ModuleContentWrapper></PageWrapper> },
-      { path: 'talent/:profileId/contracts', element: <PageWrapper><ModuleContentWrapper><FreelancerContractsPage /></ModuleContentWrapper></PageWrapper> },
+      // Contracts live on the profile's Contracts tab; the old address still lands there.
+      { path: 'talent/:profileId/contracts', element: <TalentContractsRedirect /> },
 
       // ── Procurement — Phase 4.1 (parent-org viewer for POs + JEs) ─────────
       // Firestore rules block subsidiary reads on purchase_orders + journal_entries.

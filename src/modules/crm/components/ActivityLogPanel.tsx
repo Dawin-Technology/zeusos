@@ -1,56 +1,42 @@
 /**
- * ActivityLogPanel — vertical timeline of activities on a lead.
+ * ActivityLogPanel — what happened on a deal, and the form that adds to it.
  *
- * Renders quick-action pills (Call / Email / Meeting / Note / Task), the
- * editable form below them, and the activity timeline. STAGE_CHANGE
- * activities are surfaced with a distinct badge so automatic transitions
- * are obvious in context.
- *
- * Quick-action pills set the kind and focus the summary input so a user
- * can capture a Call or Note in two clicks.
+ * Quick-action pills (Call / Email / Meeting / Note / Task) set the kind and
+ * focus the summary, so a call is captured in two clicks. Stage changes the
+ * service logs on its own carry a distinct chip. People are shown by name
+ * (the timeline stores a uid).
  */
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { MessageSquarePlus } from 'lucide-react';
+import { EnumChip } from '@/shared/components/data-display/EnumChip';
+import { EmptyState } from '@/shared/components/data-display/EmptyState';
+import { PersonName } from '@/shared/people';
+import { formatRecordDateTime } from '@/shared/components/record-shell';
 import type { LeadActivity, ActivityKind } from '../types/lead.types';
-import { logActivity } from '../services/lead.service';
-
-const KIND_LABEL: Record<ActivityKind, string> = {
-  CALL:          'Call',
-  EMAIL:         'Email',
-  MEETING:       'Meeting',
-  NOTE:          'Note',
-  STAGE_CHANGE:  'Stage change',
-  TASK:          'Task',
-};
-
-const KIND_BADGE: Record<ActivityKind, string> = {
-  CALL:         'bg-[var(--rag-blue-soft)] text-[var(--rag-blue)]',
-  EMAIL:        'bg-[var(--rag-blue-soft)] text-[var(--rag-blue)]',
-  MEETING:      'bg-[var(--rag-amber-soft)] text-[var(--rag-amber)]',
-  NOTE:         'bg-[var(--bg-sunken)] text-muted-foreground',
-  STAGE_CHANGE: 'bg-[var(--rag-green-soft)] text-[var(--rag-green)]',
-  TASK:         'bg-[var(--rag-red-soft)] text-[var(--rag-red)]',
-};
+import { ACTIVITY_KIND_LABELS, ACTIVITY_KIND_TONES, LEAD_STAGE_LABELS } from '../constants/lead.constants';
 
 const LOGGABLE_KINDS: ActivityKind[] = ['CALL', 'EMAIL', 'MEETING', 'NOTE', 'TASK'];
 
-function formatTimestamp(value: unknown): string {
-  if (!value) return '';
-  if (typeof value === 'string') return value.slice(0, 16).replace('T', ' ');
-  const ts = value as { seconds?: number; toDate?: () => Date };
-  if (typeof ts.toDate === 'function') return ts.toDate().toISOString().slice(0, 16).replace('T', ' ');
-  if (typeof ts.seconds === 'number') return new Date(ts.seconds * 1000).toISOString().slice(0, 16).replace('T', ' ');
-  return '';
+export interface LogActivityValues {
+  kind: ActivityKind;
+  summary: string;
+  detail?: string;
 }
 
 interface Props {
-  leadId: string;
   activities: LeadActivity[];
-  performedBy: string;
-  onLogged: () => void;
+  /** Logs one activity; rejects with a sentence to show. */
+  onLog: (values: LogActivityValues) => Promise<void>;
+  /** The timeline could not be read (the form still works). */
+  loadError?: string | null;
+  /** Bumped by the page to put the cursor in the summary ("Log activity" from the next-actions panel). */
+  focusSignal?: number;
+  /** A closed deal still takes notes; this only changes the empty line. */
+  readOnly?: boolean;
 }
 
-export function ActivityLogPanel({ leadId, activities, performedBy, onLogged }: Props) {
+export function ActivityLogPanel({ activities, onLog, loadError, focusSignal = 0, readOnly = false }: Props) {
   const [kind, setKind] = useState<ActivityKind>('CALL');
   const [summary, setSummary] = useState('');
   const [detail, setDetail] = useState('');
@@ -58,33 +44,28 @@ export function ActivityLogPanel({ leadId, activities, performedBy, onLogged }: 
   const [error, setError] = useState<string | null>(null);
   const summaryRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (focusSignal > 0) summaryRef.current?.focus();
+  }, [focusSignal]);
+
   function handleQuickAction(next: ActivityKind) {
     setKind(next);
     setError(null);
-    // Focus the summary so the user can start typing immediately. RAF
-    // because the kind state update doesn't need to flush first; the
-    // ref already exists.
     requestAnimationFrame(() => summaryRef.current?.focus());
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!summary.trim()) {
-      setError('Summary is required');
+      setError('Say what happened in a line.');
       return;
     }
     setSubmitting(true);
     setError(null);
     try {
-      await logActivity(leadId, {
-        kind,
-        summary: summary.trim(),
-        detail: detail.trim() || undefined,
-        performedBy,
-      });
+      await onLog({ kind, summary: summary.trim(), detail: detail.trim() || undefined });
       setSummary('');
       setDetail('');
-      onLogged();
     } catch (err) {
       setError(String((err as Error).message));
     } finally {
@@ -94,95 +75,99 @@ export function ActivityLogPanel({ leadId, activities, performedBy, onLogged }: 
 
   return (
     <div className="space-y-4">
-      {/* Quick-action pills — click sets the kind and focuses the summary. */}
-      <div className="flex flex-wrap gap-2" data-testid="activity-quick-actions">
-        {LOGGABLE_KINDS.map((k) => {
-          const isActive = k === kind;
-          return (
-            <button
-              key={k}
-              type="button"
-              onClick={() => handleQuickAction(k)}
-              className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                isActive
-                  ? `${KIND_BADGE[k]} border-transparent`
-                  : 'bg-background hover:bg-muted/40'
-              }`}
-              data-testid={`quick-${k.toLowerCase()}`}
-              data-kind={k}
-              aria-pressed={isActive}
-            >
-              + {KIND_LABEL[k]}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* New-activity form */}
-      <form onSubmit={handleSubmit} className="rounded border bg-card p-4 space-y-3" data-testid="log-activity-form">
-        <div className="flex items-center gap-2">
-          <select
-            value={kind}
-            onChange={(e) => setKind(e.target.value as ActivityKind)}
-            className="rounded border px-2 py-1 text-sm"
-            data-testid="activity-kind"
-          >
-            {LOGGABLE_KINDS.map((k) => (
-              <option key={k} value={k}>{KIND_LABEL[k]}</option>
-            ))}
-          </select>
+      {!readOnly && (
+        <form onSubmit={handleSubmit} className="space-y-3 rounded-xl border bg-card p-4" data-testid="log-activity-form">
+          <div className="flex flex-wrap gap-2" data-testid="activity-quick-actions">
+            {LOGGABLE_KINDS.map((k) => {
+              const isActive = k === kind;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => handleQuickAction(k)}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                    isActive ? 'border-transparent bg-primary text-primary-foreground' : 'bg-background hover:bg-muted/40'
+                  }`}
+                  data-testid={`quick-${k.toLowerCase()}`}
+                  data-kind={k}
+                  aria-pressed={isActive}
+                >
+                  {ACTIVITY_KIND_LABELS[k]}
+                </button>
+              );
+            })}
+          </div>
           <input
             ref={summaryRef}
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
-            placeholder='Summary (e.g. "Discovery call with Jane, 30 min")'
-            className="flex-1 rounded border px-2 py-1 text-sm"
+            placeholder={`What happened? e.g. "Discovery call with Jane, 30 min"`}
+            aria-label="Activity summary"
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
             data-testid="activity-summary"
           />
-        </div>
-        <textarea
-          value={detail}
-          onChange={(e) => setDetail(e.target.value)}
-          rows={2}
-          placeholder="Details (optional)"
-          className="w-full rounded border px-2 py-1 text-sm"
-        />
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            disabled={submitting}
-            className="rounded bg-primary px-3 py-1 text-sm text-primary-foreground disabled:opacity-60"
-            data-testid="activity-submit"
-          >
-            {submitting ? 'Logging…' : 'Log activity'}
-          </button>
-        </div>
-      </form>
-
-      {/* Timeline */}
-      {activities.length === 0 && (
-        <p className="text-sm text-muted-foreground">No activity yet. Log the first one above.</p>
+          <textarea
+            value={detail}
+            onChange={(e) => setDetail(e.target.value)}
+            rows={2}
+            placeholder="Details (optional)"
+            aria-label="Activity details"
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+          />
+          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-60"
+              data-testid="activity-submit"
+            >
+              {submitting ? 'Logging…' : `Log ${ACTIVITY_KIND_LABELS[kind].toLowerCase()}`}
+            </button>
+          </div>
+        </form>
       )}
-      <ol className="space-y-3" data-testid="activity-timeline">
-        {activities.map((a) => (
-          <li key={a.id} className="rounded border bg-card p-3" data-activity-id={a.id}>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className={`rounded px-2 py-0.5 text-xs font-medium ${KIND_BADGE[a.kind]}`}>
-                  {KIND_LABEL[a.kind]}
-                </span>
-                <span className="text-sm font-medium">{a.summary}</span>
+
+      {loadError && (
+        <p className="rounded-md border px-3 py-2 text-sm text-destructive" role="alert">
+          The timeline could not be loaded: {loadError}
+        </p>
+      )}
+
+      {!loadError && activities.length === 0 && (
+        <div className="rounded-xl border bg-card">
+          <EmptyState
+            size="compact"
+            icon={<MessageSquarePlus className="h-5 w-5" />}
+            title="Nothing logged yet"
+            message={readOnly ? 'No calls, emails or meetings were recorded on this deal.' : 'Log the first call, email or meeting above.'}
+          />
+        </div>
+      )}
+
+      {activities.length > 0 && (
+        <ol className="space-y-2" data-testid="activity-timeline">
+          {activities.map((a) => (
+            <li key={a.id} className="rounded-xl border bg-card p-3" data-activity-id={a.id}>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <EnumChip value={a.kind} labels={ACTIVITY_KIND_LABELS} tones={ACTIVITY_KIND_TONES} hideDot />
+                  <span className="min-w-0 break-words text-sm font-medium">
+                    {a.kind === 'STAGE_CHANGE' && a.stageFrom && a.stageTo
+                      ? `${LEAD_STAGE_LABELS[a.stageFrom] ?? a.stageFrom} → ${LEAD_STAGE_LABELS[a.stageTo] ?? a.stageTo}`
+                      : a.summary}
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground">{formatRecordDateTime(a.performedAt, '')}</span>
               </div>
-              <span className="text-xs text-muted-foreground">{formatTimestamp(a.performedAt)}</span>
-            </div>
-            {a.detail && (
-              <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{a.detail}</p>
-            )}
-            <p className="mt-2 text-xs text-muted-foreground">by {a.performedBy}</p>
-          </li>
-        ))}
-      </ol>
+              {a.detail && <p className="mt-2 whitespace-pre-line text-sm text-muted-foreground">{a.detail}</p>}
+              <div className="mt-1.5 text-xs text-muted-foreground">
+                <PersonName id={a.performedBy} fallback="A former user" />
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }

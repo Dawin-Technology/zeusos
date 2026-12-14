@@ -25,7 +25,7 @@ export function ModelPanel({ profile }: Props) {
     <div className="space-y-4" data-testid="model-panel">
       {/* Agency representation */}
       {m?.agency && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Agency</h2>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
             <div>
@@ -60,7 +60,7 @@ export function ModelPanel({ profile }: Props) {
 
       {/* Physical attributes */}
       {m?.attributes && Object.keys(m.attributes).length > 0 && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Attributes</h2>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
             {typeof m.attributes.heightCm === 'number' && (
@@ -117,7 +117,7 @@ export function ModelPanel({ profile }: Props) {
 
       {/* Specialties + languages */}
       {(m?.specialties?.length || m?.languages?.length) && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Specialty</h2>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             {m.specialties && m.specialties.length > 0 && (
@@ -144,7 +144,7 @@ export function ModelPanel({ profile }: Props) {
 
       {/* Portfolio link */}
       {m?.portfolioStorageRef && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-2 text-sm font-medium">Portfolio</h2>
           <p className="font-mono text-xs text-muted-foreground" data-testid="model-portfolio-ref">
             {m.portfolioStorageRef}
@@ -154,7 +154,7 @@ export function ModelPanel({ profile }: Props) {
 
       {/* Rate card */}
       {m?.rateCard && Object.keys(m.rateCard).length > 0 && (
-        <section className="rounded border bg-card p-4">
+        <section className="rounded-xl border bg-card p-4">
           <h2 className="mb-3 text-sm font-medium">Rate card</h2>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm md:grid-cols-3">
             {typeof m.rateCard.halfDayRateMinor === 'number' && (

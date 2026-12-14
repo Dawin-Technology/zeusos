@@ -1,9 +1,16 @@
 /**
  * /clients/new — minimal create form.
+ *
+ * `?fromLead=<leadId>` (the "Create client" button on a won deal) carries the
+ * deal's name and currency in, and links the deal to the client it became.
  */
 
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '@/core/hooks/useAuth';
+import { pushToast } from '@/shared/components/feedback';
+import { getLead, linkLeadToClient } from '@/modules/crm/services/lead.service';
+import type { Lead } from '@/modules/crm/types/lead.types';
 import { upsertClientFn } from '@/modules/contracts/services/firebase';
 import type { Client } from '@/modules/contracts/types/client.types';
 import type { SubsidiaryId } from '@/core/settings/types';
@@ -33,6 +40,30 @@ export default function ClientCreatePage() {
   const [primaryBrandId, setPrimaryBrandId] = useState<SubsidiaryId | ''>('');
   const [busy, setBusy] = useState(false);
 
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const fromLeadId = searchParams.get('fromLead');
+  const [fromLead, setFromLead] = useState<Lead | null>(null);
+
+  useEffect(() => {
+    if (!fromLeadId) return;
+    let live = true;
+    getLead(fromLeadId)
+      .then((lead) => {
+        if (!live || !lead) return;
+        setFromLead(lead);
+        // Only fill what the person has not typed yet.
+        setName((current) => current || lead.name);
+        setCurrency(lead.currency);
+      })
+      .catch(() => {
+        // The deal could not be read: the form still works, unlinked.
+      });
+    return () => {
+      live = false;
+    };
+  }, [fromLeadId]);
+
   const handleCreate = async () => {
     if (!name.trim()) return alert('Name required');
     setBusy(true);
@@ -46,6 +77,14 @@ export default function ClientCreatePage() {
         // Empty string means "auto / let backend default from caller's homeOrgId".
         primaryBrandId: primaryBrandId || undefined,
       });
+      if (fromLead && fromLead.stage === 'WON' && !fromLead.convertedClientId) {
+        try {
+          await linkLeadToClient(fromLead.id, data.id, user?.uid ?? '');
+        } catch {
+          // The client exists; only the link back to the deal failed.
+          pushToast('Client created, but the deal could not be linked to it. Open the deal and try again.', { tone: 'error' });
+        }
+      }
       navigate(`/clients/${data.id}`);
     } catch (err) {
       alert(`Create failed: ${(err as Error).message}`);
@@ -58,6 +97,12 @@ export default function ClientCreatePage() {
     <div className="mx-auto max-w-2xl space-y-4 p-6">
       <Link to="/clients" className="text-xs text-muted-foreground">← Clients</Link>
       <h1 className="text-xl font-semibold">New client</h1>
+      {fromLead && (
+        <p className="rounded border px-3 py-2 text-sm text-muted-foreground" data-testid="client-from-lead">
+          From the won deal <Link to={`/crm/${fromLead.id}`} className="font-medium text-foreground underline">{fromLead.name}</Link>.
+          The deal will link to this client.
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-3 text-sm">
         <label className="col-span-2 block">
