@@ -5,7 +5,7 @@
  * subsidiaryAccess lists only a sub-brand.
  */
 import { describe, expect, it } from 'vitest';
-import { resolveOrgKind, isParentOrgPrincipal } from '../org-kind';
+import { resolveOrgKind, isParentOrgPrincipal, resolveCommercialScope } from '../org-kind';
 
 describe('resolveOrgKind', () => {
   it('treats a super-user email as PARENT even with only sub-brand access', () => {
@@ -50,5 +50,28 @@ describe('resolveOrgKind', () => {
   it('null user → SUBSIDIARY (profile not loaded yet; do not grant parent UI early)', () => {
     expect(resolveOrgKind('onzimaid@gmail.com', null)).toBe('SUBSIDIARY');
     expect(resolveOrgKind('x@example.com', null)).toBe('SUBSIDIARY');
+  });
+});
+
+describe('resolveCommercialScope (TECH-DEL-2026-0058)', () => {
+  it('gives the group its parent scope', () => {
+    expect(resolveCommercialScope('onzimaid@gmail.com', null)).toEqual({ kind: 'parent' });
+    expect(resolveCommercialScope('a@x.test', { globalRole: 'admin', homeOrgId: 'zeus-group' })).toEqual({ kind: 'parent' });
+  });
+
+  it('scopes a brand admin, owner or manager to their own brand', () => {
+    for (const role of ['admin', 'owner', 'manager']) {
+      expect(resolveCommercialScope('a@x.test', { globalRole: role, homeOrgId: 'labyrinth' })).toEqual({
+        kind: 'brand',
+        brandId: 'labyrinth',
+      });
+    }
+  });
+
+  it('refuses members, inactive people and a parent member without admin', () => {
+    expect(resolveCommercialScope('a@x.test', { globalRole: 'member', homeOrgId: 'labyrinth' })).toEqual({ kind: 'none' });
+    expect(resolveCommercialScope('a@x.test', { globalRole: 'manager', homeOrgId: 'labyrinth', isActive: false })).toEqual({ kind: 'none' });
+    expect(resolveCommercialScope('a@x.test', { globalRole: 'member', homeOrgId: 'zeus-group' })).toEqual({ kind: 'none' });
+    expect(resolveCommercialScope('a@x.test', null)).toEqual({ kind: 'none' });
   });
 });

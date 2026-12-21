@@ -14,6 +14,8 @@ import type { Lead } from '@/modules/crm/types/lead.types';
 import { upsertClientFn } from '@/modules/contracts/services/firebase';
 import type { Client } from '@/modules/contracts/types/client.types';
 import type { SubsidiaryId } from '@/core/settings/types';
+import { useCurrentDawinUser } from '@/core/settings';
+import { resolveCommercialScope } from '@/core/settings/org-kind';
 
 const CURRENCIES: Client['billingCurrency'][] = ['UGX', 'USD', 'KES', 'EUR', 'GBP'];
 
@@ -41,6 +43,14 @@ export default function ClientCreatePage() {
   const [busy, setBusy] = useState(false);
 
   const { user } = useAuth();
+  const { dawinUser } = useCurrentDawinUser();
+  // A brand's own AD creates for their brand only (TECH-DEL-2026-0058); the
+  // server pins primaryBrandId to their home brand whatever is sent.
+  const scope = resolveCommercialScope(user?.email, dawinUser as Parameters<typeof resolveCommercialScope>[1]);
+  const lockedBrandId = scope.kind === 'brand' ? scope.brandId : null;
+  const lockedBrandLabel = lockedBrandId
+    ? BRAND_OPTIONS.find((b) => b.value === lockedBrandId)?.label ?? lockedBrandId
+    : null;
   const [searchParams] = useSearchParams();
   const fromLeadId = searchParams.get('fromLead');
   const [fromLead, setFromLead] = useState<Lead | null>(null);
@@ -75,7 +85,7 @@ export default function ClientCreatePage() {
         sector: sector.trim() || undefined,
         status: 'PROSPECT',
         // Empty string means "auto / let backend default from caller's homeOrgId".
-        primaryBrandId: primaryBrandId || undefined,
+        primaryBrandId: lockedBrandId ? undefined : primaryBrandId || undefined,
       });
       if (fromLead && fromLead.stage === 'WON' && !fromLead.convertedClientId) {
         try {
@@ -123,22 +133,29 @@ export default function ClientCreatePage() {
           <span className="block text-xs text-muted-foreground">Sector</span>
           <input value={sector} onChange={e => setSector(e.target.value)} placeholder="e.g. FMCG, Telecom" className="mt-1 w-full rounded border px-2 py-1" />
         </label>
-        <label className="col-span-2 block">
-          <span className="block text-xs text-muted-foreground">
-            Home brand (commercial owner)
-            <span className="ml-1 font-normal text-[10px] text-[var(--fg-tertiary)]">
-              ADR §2.Q2 — primaryBrandId
+        {lockedBrandLabel ? (
+          <div className="col-span-2 block" data-testid="client-primary-brand-locked">
+            <span className="block text-xs text-muted-foreground">Home brand (commercial owner)</span>
+            <span className="mt-1 block text-sm">{lockedBrandLabel}</span>
+          </div>
+        ) : (
+          <label className="col-span-2 block">
+            <span className="block text-xs text-muted-foreground">
+              Home brand (commercial owner)
+              <span className="ml-1 font-normal text-[10px] text-[var(--fg-tertiary)]">
+                ADR §2.Q2 — primaryBrandId
+              </span>
             </span>
-          </span>
-          <select
-            data-testid="client-primary-brand-input"
-            value={primaryBrandId}
-            onChange={e => setPrimaryBrandId(e.target.value as SubsidiaryId | '')}
-            className="mt-1 w-full rounded border px-2 py-1"
-          >
-            {BRAND_OPTIONS.map(b => <option key={b.value || 'auto'} value={b.value}>{b.label}</option>)}
-          </select>
-        </label>
+            <select
+              data-testid="client-primary-brand-input"
+              value={primaryBrandId}
+              onChange={e => setPrimaryBrandId(e.target.value as SubsidiaryId | '')}
+              className="mt-1 w-full rounded border px-2 py-1"
+            >
+              {BRAND_OPTIONS.map(b => <option key={b.value || 'auto'} value={b.value}>{b.label}</option>)}
+            </select>
+          </label>
+        )}
       </div>
 
       <div className="flex gap-2">

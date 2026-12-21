@@ -70,3 +70,40 @@ export function isParentOrgPrincipal(
 ): boolean {
   return resolveOrgKind(email, dawinUser) === 'PARENT';
 }
+
+// ─── Commercial scope (ADR-2026-05-25 §2.Q2, DawinOS TECH-DEL-2026-0058) ────
+
+/** Global roles that may sell for their own brand (matches AppShell's nav). */
+export const BRAND_SELLER_ROLES: ReadonlySet<string> = new Set(['admin', 'owner', 'manager']);
+
+export type CommercialScope =
+  | { kind: 'parent' }
+  | { kind: 'brand'; brandId: string }
+  | { kind: 'none' };
+
+/**
+ * Who may open the client list and create a client:
+ *   parent  the group AMs (super-user, or a parent-org admin/owner — the
+ *           same principal ParentOrgGuard admits). Sees and creates for any brand.
+ *   brand   an active admin/owner/manager whose home organisation is one of
+ *           the brands. Sees and creates only clients whose primaryBrandId
+ *           is that brand. Mirrors `assertClientCreator` in
+ *           functions/src/assignment/lib/auth.js.
+ *   none    everyone else.
+ */
+export function resolveCommercialScope(
+  email: string | null | undefined,
+  dawinUser: (OrgKindUser & { isActive?: boolean }) | null | undefined,
+): CommercialScope {
+  if (isSuperUserEmail(email)) return { kind: 'parent' };
+  if (!dawinUser || dawinUser.isActive === false) return { kind: 'none' };
+  const role = dawinUser.globalRole ?? '';
+  if (isParentOrgPrincipal(email, dawinUser)) {
+    return role === 'admin' || role === 'owner' ? { kind: 'parent' } : { kind: 'none' };
+  }
+  const home = dawinUser.homeOrgId;
+  if (home && home !== PARENT_ORG_ID && BRAND_SELLER_ROLES.has(role)) {
+    return { kind: 'brand', brandId: home };
+  }
+  return { kind: 'none' };
+}

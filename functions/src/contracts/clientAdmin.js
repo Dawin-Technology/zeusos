@@ -15,7 +15,8 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { ALLOWED_ORIGINS } = require('../config/cors');
-const { assertParentOrgPrincipal, assertCommercialPrincipal } = require('../assignment/lib/auth');
+const { assertCommercialPrincipal, assertClientCreator } = require('../assignment/lib/auth');
+const { planClientBrand } = require('./lib/clientBrand');
 const { ulid } = require('../platform/ulid');
 
 const PARENT_ORG_ID = 'zeus-group';
@@ -42,17 +43,18 @@ exports.upsertClient = onCall(
     } = data;
 
     // ADR-2026-05-25 §2.Q2 — auth gate depends on create vs edit:
-    //  • CREATE (no id): parent-org only for now. The auto-default of
-    //    primaryBrandId = caller.homeOrgId sets ownership when a
-    //    brand-direct create path is added in a follow-up.
+    //  • CREATE (no id): a group AM, or a brand's own AD
+    //    (assertClientCreator, TECH-DEL-2026-0058). A brand AD's client is
+    //    always homed on their brand.
     //  • EDIT (id supplied): home brand of the existing client OR
-    //    parent-org. Lets brand ADs edit "their" clients.
+    //    parent-org. Only the group may move a client to another brand.
     let uid;
     let user;
+    let creatorScope = null;
     if (id) {
       ({ uid, user } = await assertCommercialPrincipal(request.auth, id));
     } else {
-      ({ uid, user } = await assertParentOrgPrincipal(request.auth));
+      ({ uid, user, scope: creatorScope } = await assertClientCreator(request.auth));
     }
 
     if (!name || typeof name !== 'string') {
@@ -70,21 +72,31 @@ exports.upsertClient = onCall(
     const ref = db.doc(`clients/${clientId}`);
     const snap = await ref.get();
 
-    // ADR-2026-05-25 §2.Q2 — resolve the home brand for new clients.
-    //   - Caller-supplied wins (lets group AMs hand-pick).
-    //   - Falls back to the caller's homeOrgId from their DawinUser doc.
-    //   - Final fallback is PARENT_ORG_ID (preserves pre-ADR behaviour
-    //     for backfilled clients).
-    // On UPDATE, never silently clobber an existing primaryBrandId — only
-    // change it when the caller explicitly passes a new value.
-    let resolvedPrimaryBrand = primaryBrandId;
-    if (!resolvedPrimaryBrand) {
-      if (snap.exists) {
-        resolvedPrimaryBrand = snap.data().primaryBrandId || PARENT_ORG_ID;
-      } else {
-        resolvedPrimaryBrand = (user && user.homeOrgId) || PARENT_ORG_ID;
+    // ADR-2026-05-25 §2.Q2 — resolve the home brand (lib/clientBrand.js).
+    let editorIsParent = true;
+    if (snap.exists && primaryBrandId && primaryBrandId !== snap.data().primaryBrandId) {
+      // A brand AD passed assertCommercialPrincipal on their own client;
+      // moving it to another brand is the group's call.
+      try {
+        ({ scope: creatorScope } = await assertClientCreator(request.auth));
+      } catch {
+        creatorScope = { kind: 'none' };
       }
+      editorIsParent = creatorScope.kind === 'parent';
     }
+    const brandPlan = planClientBrand({
+      requested: primaryBrandId || null,
+      existing: snap.exists ? snap.data().primaryBrandId || null : null,
+      exists: snap.exists,
+      creatorScope,
+      editorIsParent,
+      callerHomeOrgId: (user && user.homeOrgId) || null,
+      parentOrgId: PARENT_ORG_ID,
+    });
+    if (!brandPlan.ok) {
+      throw new HttpsError('permission-denied', brandPlan.error);
+    }
+    const resolvedPrimaryBrand = brandPlan.primaryBrandId;
 
     const payload = {
       id: clientId,
