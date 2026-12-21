@@ -21,6 +21,7 @@ import {
   limit,
   getDocs,
 } from 'firebase/firestore';
+import { ANALYTICS_TASKS_COLLECTION, countByStatus, toAnalyticsTask } from '../../utils/analyticsTask';
 import { db } from '@/shared/services/firebase/firestore';
 import { DEPARTMENTS, WORKLOAD_DEFAULTS } from '@/modules/intelligence-layer/constants/shared';
 
@@ -121,38 +122,36 @@ export function EmployeeWorkloadPanel() {
             const firstName = empData.firstName || '';
             const lastName = empData.lastName || '';
 
-            // Get task counts for this employee
-            const tasksRef = collection(db, 'generatedTasks');
-            const taskQuery = query(
-              tasksRef,
-              where('assignedTo', '==', empDoc.id),
-              limit(100)
-            );
-            const taskSnapshot = await getDocs(taskQuery);
+            // Tasks are keyed by the person's sign-in uid (generated_tasks,
+            // Phase 6.E); an employee with no system access has none.
+            const uid: string | undefined = empData.systemAccess?.userId;
+            const tasks = uid
+              ? (
+                  await getDocs(
+                    query(
+                      collection(db, ANALYTICS_TASKS_COLLECTION),
+                      where('assignedToUserId', '==', uid),
+                      limit(100)
+                    )
+                  )
+                ).docs.map((taskDoc) => toAnalyticsTask(taskDoc.id, taskDoc.data()))
+              : [];
 
-            let pending = 0, inProgress = 0, completed = 0, blocked = 0;
-            const recentTasks: TaskSummary[] = [];
-
-            taskSnapshot.docs.forEach((taskDoc) => {
-              const task = taskDoc.data();
-              switch (task.status) {
-                case 'pending': pending++; break;
-                case 'in_progress': inProgress++; break;
-                case 'completed': completed++; break;
-                case 'blocked': blocked++; break;
-              }
-
-              // Keep first 5 non-completed tasks for recent
-              if (task.status !== 'completed' && recentTasks.length < 5) {
-                recentTasks.push({
-                  id: taskDoc.id,
-                  title: task.title,
-                  priority: task.priority,
-                  status: task.status,
-                  dueDate: task.dueDate?.toDate()?.toLocaleDateString(),
-                });
-              }
-            });
+            const counts = countByStatus(tasks);
+            const pending = counts.pending;
+            const inProgress = counts.in_progress;
+            const completed = counts.completed;
+            const blocked = counts.blocked;
+            const recentTasks: TaskSummary[] = tasks
+              .filter((task) => task.status !== 'completed' && task.status !== 'cancelled')
+              .slice(0, 5)
+              .map((task) => ({
+                id: task.id,
+                title: task.title,
+                priority: task.priority,
+                status: task.status,
+                dueDate: task.dueDate?.toLocaleDateString(),
+              }));
 
             const activeTasks = pending + inProgress;
             const maxCapacity = empData.workload?.maxConcurrent || WORKLOAD_DEFAULTS.DEFAULT_MAX_CAPACITY;

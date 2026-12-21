@@ -16,6 +16,7 @@ import {
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
+import { ANALYTICS_TASKS_COLLECTION, OPEN_TASK_STATUSES, toAnalyticsTask, type AnalyticsTask } from '../utils/analyticsTask';
 import { db } from '@/shared/services/firebase/firestore';
 import type { SmartSuggestion } from '../types';
 
@@ -154,10 +155,9 @@ async function generateSuggestionsFromEvents(): Promise<SmartSuggestion[]> {
     );
 
     const tasksQuery = query(
-      collection(db, 'generatedTasks'),
-      where('status', 'in', ['pending', 'in_progress', 'blocked']),
-      orderBy('dueDate', 'asc'),
-      limit(30)
+      collection(db, ANALYTICS_TASKS_COLLECTION),
+      where('status', 'in', [...OPEN_TASK_STATUSES]),
+      limit(100)
     );
 
     const [eventsSnap, tasksSnap] = await Promise.all([
@@ -174,7 +174,10 @@ async function generateSuggestionsFromEvents(): Promise<SmartSuggestion[]> {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
     // Analyze tasks for suggestions
-    const tasks = tasksSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+    const tasks = tasksSnap.docs
+      .map((d: any) => toAnalyticsTask(d.id, d.data()))
+      .sort((a: AnalyticsTask, b: AnalyticsTask) => (a.dueDate?.getTime() ?? Infinity) - (b.dueDate?.getTime() ?? Infinity))
+      .slice(0, 30);
 
     // Overdue tasks suggestion
     const overdueTasks = tasks.filter((t: any) => {

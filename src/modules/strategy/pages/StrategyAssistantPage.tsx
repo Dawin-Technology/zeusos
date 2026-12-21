@@ -10,6 +10,10 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import {
+  ANALYTICS_TASKS_COLLECTION,
+  OPEN_TASK_STATUSES,
+} from '@/modules/intelligence-layer/utils/analyticsTask';
+import {
   Activity,
   AlertCircle,
   AlertTriangle,
@@ -80,9 +84,9 @@ export const StrategyAssistantPage: React.FC = () => {
         ),
         getDocs(
           query(
-            collection(db, 'generatedTasks'),
+            collection(db, ANALYTICS_TASKS_COLLECTION),
             where('sourceAgentId', '==', 'AG-007'),
-            where('status', '==', 'pending'),
+            where('status', 'in', [...OPEN_TASK_STATUSES]),
             limit(20)
           )
         ),

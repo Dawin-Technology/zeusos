@@ -11,8 +11,14 @@ import {
   orderBy,
   limit,
   getDocs,
-  Timestamp,
 } from 'firebase/firestore';
+import {
+  ANALYTICS_TASKS_COLLECTION,
+  OPEN_TASK_STATUSES,
+  analyticsStatus,
+  isOverdue,
+  toAnalyticsTask,
+} from '../utils/analyticsTask';
 import { httpsCallable } from 'firebase/functions';
 import { db } from '@/shared/services/firebase/firestore';
 import { functions } from '@/shared/services/firebase';
@@ -32,11 +38,11 @@ interface IntentPattern {
 
 const INTENT_PATTERNS: IntentPattern[] = [
   // Task queries
-  { keywords: ['task', 'tasks', 'my tasks', 'todo', 'to do', 'assigned'], intent: 'list_tasks', module: 'intelligence', collection: 'generatedTasks', responseType: 'list' },
-  { keywords: ['overdue', 'late', 'past due', 'behind'], intent: 'overdue_tasks', module: 'intelligence', collection: 'generatedTasks', responseType: 'list' },
-  { keywords: ['blocked', 'stuck', 'stalled'], intent: 'blocked_tasks', module: 'intelligence', collection: 'generatedTasks', responseType: 'list' },
-  { keywords: ['pending', 'waiting', 'approval', 'pending approval'], intent: 'pending_tasks', module: 'intelligence', collection: 'generatedTasks', responseType: 'list' },
-  { keywords: ['completed', 'done', 'finished'], intent: 'completed_tasks', module: 'intelligence', collection: 'generatedTasks', responseType: 'list' },
+  { keywords: ['task', 'tasks', 'my tasks', 'todo', 'to do', 'assigned'], intent: 'list_tasks', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'list' },
+  { keywords: ['overdue', 'late', 'past due', 'behind'], intent: 'overdue_tasks', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'list' },
+  { keywords: ['blocked', 'stuck', 'stalled'], intent: 'blocked_tasks', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'list' },
+  { keywords: ['pending', 'waiting', 'approval', 'pending approval'], intent: 'pending_tasks', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'list' },
+  { keywords: ['completed', 'done', 'finished'], intent: 'completed_tasks', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'list' },
 
   // Design + inventory intents removed in the Phase 1.E intelligence-layer
   // strip — they queried `designProjects` / `inventoryItems`, DawinOS
@@ -47,8 +53,8 @@ const INTENT_PATTERNS: IntentPattern[] = [
   { keywords: ['event', 'events', 'recent activity', 'what happened', 'recent'], intent: 'recent_events', module: 'intelligence', collection: 'businessEvents', responseType: 'list' },
 
   // Analytics queries
-  { keywords: ['how many', 'count', 'total', 'number of'], intent: 'count_query', module: 'intelligence', collection: 'generatedTasks', responseType: 'data' },
-  { keywords: ['trend', 'performance', 'metrics', 'analytics', 'report'], intent: 'analytics', module: 'intelligence', collection: 'generatedTasks', responseType: 'summary' },
+  { keywords: ['how many', 'count', 'total', 'number of'], intent: 'count_query', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'data' },
+  { keywords: ['trend', 'performance', 'metrics', 'analytics', 'report'], intent: 'analytics', module: 'intelligence', collection: ANALYTICS_TASKS_COLLECTION, responseType: 'summary' },
 ];
 
 // ============================================================================
@@ -192,24 +198,21 @@ class NaturalLanguageQueryService {
   // ============================================================================
 
   private async queryTasks(statusFilter: string): Promise<NLQueryResponse> {
-    const constraints: any[] = [orderBy('dueDate', 'asc'), limit(20)];
-    if (statusFilter !== 'all') {
-      constraints.unshift(where('status', '==', statusFilter));
-    }
-
-    const q = query(collection(db, 'generatedTasks'), ...constraints);
-    const snap = await getDocs(q);
-
-    const tasks = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        title: data.title,
-        status: data.status,
-        priority: data.priority,
-        dueDate: data.dueDate?.toDate()?.toLocaleDateString() || 'No due date',
-        progress: `${data.checklistProgress || 0}%`,
-      };
-    });
+    // generated_tasks (Phase 6.E): engine statuses fold onto the five the
+    // answer names, and due dates are ISO strings, so filter and sort here.
+    const snap = await getDocs(query(collection(db, ANALYTICS_TASKS_COLLECTION), limit(200)));
+    const tasks = snap.docs
+      .map((d) => toAnalyticsTask(d.id, d.data()))
+      .filter((t) => statusFilter === 'all' || t.status === statusFilter)
+      .sort((x, y) => (x.dueDate?.getTime() ?? Infinity) - (y.dueDate?.getTime() ?? Infinity))
+      .slice(0, 20)
+      .map((t) => ({
+        title: t.title,
+        status: t.status,
+        priority: t.priority,
+        dueDate: t.dueDate?.toLocaleDateString() || 'No due date',
+        progress: `${t.checklistProgress}%`,
+      }));
 
     if (tasks.length === 0) {
       return {
@@ -240,26 +243,24 @@ class NaturalLanguageQueryService {
 
   private async queryOverdueTasks(): Promise<NLQueryResponse> {
     const now = new Date();
-    const q = query(
-      collection(db, 'generatedTasks'),
-      where('status', 'in', ['pending', 'in_progress']),
-      where('dueDate', '<', Timestamp.fromDate(now)),
-      orderBy('dueDate', 'asc'),
-      limit(20)
+    const snap = await getDocs(
+      query(
+        collection(db, ANALYTICS_TASKS_COLLECTION),
+        where('status', 'in', [...OPEN_TASK_STATUSES]),
+        limit(200)
+      )
     );
-
-    const snap = await getDocs(q);
-    const tasks = snap.docs.map((d) => {
-      const data = d.data();
-      const dueDate = data.dueDate?.toDate();
-      const daysOverdue = dueDate ? Math.ceil((now.getTime() - dueDate.getTime()) / (1000 * 60 * 60 * 24)) : 0;
-      return {
-        title: data.title,
-        priority: data.priority,
-        daysOverdue,
-        assignedTo: data.assignedToName || 'Unassigned',
-      };
-    });
+    const tasks = snap.docs
+      .map((d) => toAnalyticsTask(d.id, d.data()))
+      .filter((t) => t.status !== 'blocked' && isOverdue(t, now))
+      .sort((x, y) => (x.dueDate?.getTime() ?? 0) - (y.dueDate?.getTime() ?? 0))
+      .slice(0, 20)
+      .map((t) => ({
+        title: t.title,
+        priority: t.priority,
+        daysOverdue: t.dueDate ? Math.ceil((now.getTime() - t.dueDate.getTime()) / (1000 * 60 * 60 * 24)) : 0,
+        assignedTo: t.assignedToName || 'Unassigned',
+      }));
 
     if (tasks.length === 0) {
       return {
@@ -333,7 +334,7 @@ class NaturalLanguageQueryService {
   // collection (stripped in Phase 1.C). See the INTENT_PATTERNS note.
 
   private async queryTaskCounts(): Promise<NLQueryResponse> {
-    const q = query(collection(db, 'generatedTasks'), limit(200));
+    const q = query(collection(db, ANALYTICS_TASKS_COLLECTION), limit(200));
     const snap = await getDocs(q);
 
     const counts: Record<string, number> = {
@@ -341,7 +342,7 @@ class NaturalLanguageQueryService {
     };
 
     snap.docs.forEach((d) => {
-      const status = d.data().status || 'pending';
+      const status = analyticsStatus(d.data().status);
       counts.total++;
       counts[status] = (counts[status] || 0) + 1;
     });
@@ -360,10 +361,10 @@ class NaturalLanguageQueryService {
   }
 
   private async queryTaskAnalytics(): Promise<NLQueryResponse> {
-    const q = query(collection(db, 'generatedTasks'), limit(200));
+    const q = query(collection(db, ANALYTICS_TASKS_COLLECTION), limit(200));
     const snap = await getDocs(q);
 
-    const tasks = snap.docs.map((d) => d.data());
+    const tasks = snap.docs.map((d) => toAnalyticsTask(d.id, d.data()));
     const total = tasks.length;
 
     if (total === 0) {
