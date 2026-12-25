@@ -216,6 +216,8 @@ jobs:
         run: npm run build
         env:
           VITE_APP_ENV: ci
+          # The default ~2 GB heap is now at the edge for this bundle (an OOM on PR 205).
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
