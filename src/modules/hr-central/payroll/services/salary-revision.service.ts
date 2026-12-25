@@ -12,7 +12,7 @@
  * This connects it.
  *
  * NOTE ON SCOPE: applying a revision does NOT change the employee's current
- * pay. Salary still lives in `customFields.basicSalary` and is set through
+ * pay. Salary lives in `employee_pay/{employeeId}` (services/employeePay.ts) and is set through
  * the employee form or the promotion dialog. A revision explains and
  * settles the retroactive portion; it is not yet the system of record for
  * what someone earns. Making it so is the effective-dated-compensation work

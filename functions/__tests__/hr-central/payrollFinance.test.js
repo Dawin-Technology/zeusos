@@ -233,6 +233,23 @@ test('who gets no consultant fee', () => {
   assert.equal(code(consultant({ employmentDates: { joiningDate: new Date('2026-01-10'), lastWorkingDate: new Date('2026-06-30') } })), 'engagement_ended');
 });
 
+test('the consultant fee comes from the pay record when there is one', () => {
+  const r = plan.planConsultantFee(consultant({ customFields: {} }), 2026, 11, { ...CTX, payRecord: { basicSalary: 1500000, currency: 'UGX' } });
+  assert.equal(r.mint, true);
+  assert.equal(r.doc.amount, 1500000);
+});
+
+test('raising fees reads the pay record', async () => {
+  const h = harness();
+  const { id: _c, ...c1 } = consultant({ customFields: {} });
+  h.db._seed('employees/c1', c1);
+  h.db._seed('employee_pay/c1', { basicSalary: 1800000, currency: 'UGX' });
+  const out = await h.finance('hr-1', { action: 'generateConsultantFees', year: 2026, month: 11 });
+  assert.equal(out.created.length, 1);
+  const item = (await h.db.collection('companies/labyrinth/expenditure_queue').doc('consultant-fee-c1-2026-11').get()).data();
+  assert.equal(item.amount, 1800000);
+});
+
 test('raising fees for a month is safe to repeat', async () => {
   const h = harness();
   const { id: _c, ...c1 } = consultant();

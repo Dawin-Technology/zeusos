@@ -13,6 +13,7 @@ import {
   getDocs,
   Timestamp,
 } from 'firebase/firestore';
+import { ANALYTICS_TASKS_COLLECTION, countByStatus, toAnalyticsTask } from '../utils/analyticsTask';
 import { db } from '@/shared/services/firebase/firestore';
 import { STANDARD_ROLE_PROFILES } from '@/modules/intelligence/config/role-profile.constants';
 import { WORKLOAD_DEFAULTS } from '@/modules/intelligence-layer/constants/shared';
@@ -192,30 +193,21 @@ async function fetchEventStats(todayTimestamp: Timestamp): Promise<EventStats> {
 
 async function fetchTaskStats(todayTimestamp: Timestamp): Promise<TaskStats> {
   try {
-    const tasksRef = collection(db, 'generatedTasks');
+    const tasksRef = collection(db, ANALYTICS_TASKS_COLLECTION);
 
     // All tasks
     const allQuery = query(tasksRef, limit(1000));
     const allSnapshot = await getDocs(allQuery);
+    const tasks = allSnapshot.docs.map((d) => toAnalyticsTask(d.id, d.data()));
+    const counts = countByStatus(tasks);
+    const todayMs = todayTimestamp.toMillis();
 
-    let pendingTasks = 0;
-    let activeTasks = 0;
-    let completedToday = 0;
-    let totalCompleted = 0;
-
-    allSnapshot.docs.forEach(doc => {
-      const data = doc.data();
-      const status = data.status;
-
-      if (status === 'pending') pendingTasks++;
-      else if (status === 'in_progress') activeTasks++;
-      else if (status === 'completed') {
-        totalCompleted++;
-        if (data.completedAt && data.completedAt >= todayTimestamp) {
-          completedToday++;
-        }
-      }
-    });
+    const pendingTasks = counts.pending;
+    const activeTasks = counts.in_progress;
+    const totalCompleted = counts.completed;
+    const completedToday = tasks.filter(
+      (t) => t.status === 'completed' && t.completedAt != null && t.completedAt.getTime() >= todayMs,
+    ).length;
 
     const totalTasks = allSnapshot.size;
     const completionRate = totalTasks > 0

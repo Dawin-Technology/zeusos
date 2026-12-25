@@ -16,6 +16,7 @@ import {
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
+import { ANALYTICS_TASKS_COLLECTION, toAnalyticsTask } from '../utils/analyticsTask';
 import { db } from '@/shared/services/firebase/firestore';
 import type { Prediction } from '../types';
 
@@ -135,7 +136,7 @@ export const usePredictions = (
 async function generatePredictionsFromTasks(): Promise<Prediction[]> {
   try {
     const tasksQuery = query(
-      collection(db, 'generatedTasks'),
+      collection(db, ANALYTICS_TASKS_COLLECTION),
       orderBy('createdAt', 'desc'),
       limit(100)
     );
@@ -144,7 +145,7 @@ async function generatePredictionsFromTasks(): Promise<Prediction[]> {
       const unsub = onSnapshot(tasksQuery, (s) => { unsub(); resolve(s); }, () => { unsub(); resolve({ docs: [] }); });
     });
 
-    const tasks = snap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+    const tasks = snap.docs.map((d: any) => toAnalyticsTask(d.id, d.data()));
     const predictions: Prediction[] = [];
     const now = new Date();
 

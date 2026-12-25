@@ -340,6 +340,71 @@ async function isParentOrgUser(userId) {
   return hasParent;
 }
 
+/** Global roles that may sell for their own brand (mirrors src/core/settings/org-kind.ts). */
+const BRAND_SELLER_ROLES = new Set(['admin', 'owner', 'manager']);
+
+/**
+ * Pure: the commercial scope of a caller for creating a client
+ * (ADR-2026-05-25 §2.Q2, DawinOS TECH-DEL-2026-0058).
+ *
+ *   parent  verified super-user email, a home organisation of kind PARENT,
+ *           or (not yet migrated to homeOrgId) admin/owner with zeus-group access
+ *   brand   active admin/owner/manager whose home organisation is a SUBSIDIARY
+ *   none    everyone else
+ *
+ * Unlike `isSuper`, an admin/owner whose home is a brand is NOT parent here:
+ * they create for their own brand only. Mirrors `resolveCommercialScope`
+ * in src/core/settings/org-kind.ts.
+ *
+ * @param {object|null} authToken
+ * @param {object|null} user        users/{uid} profile
+ * @param {string|null} homeOrgKind 'PARENT' | 'SUBSIDIARY' | null (org doc missing)
+ */
+function commercialScopeOf(authToken, user, homeOrgKind) {
+  if (isSuperEmailToken(authToken)) return { kind: 'parent' };
+  if (!user || user.isActive === false) return { kind: 'none' };
+  const role = user.globalRole || '';
+  if (user.homeOrgId) {
+    if (homeOrgKind === 'PARENT') return { kind: 'parent' };
+    if (homeOrgKind === 'SUBSIDIARY' && BRAND_SELLER_ROLES.has(role)) {
+      return { kind: 'brand', brandId: user.homeOrgId };
+    }
+    return { kind: 'none' };
+  }
+  const hasParent =
+    Array.isArray(user.subsidiaryAccess) &&
+    user.subsidiaryAccess.some((s) => s && s.subsidiaryId === PARENT_ORG_ID && s.hasAccess);
+  if (hasParent && (role === 'admin' || role === 'owner')) return { kind: 'parent' };
+  return { kind: 'none' };
+}
+
+/**
+ * Who may create a client, and for which brand. Returns
+ * `{ uid, user, scope }`; throws permission-denied when the scope is none.
+ */
+async function assertClientCreator(auth) {
+  if (!auth || !auth.uid) {
+    throw new HttpsError('unauthenticated', 'Authentication required.');
+  }
+  const user = await loadUserDoc(auth.uid);
+  if (!user && !isSuperEmailToken(auth.token)) {
+    throw new HttpsError('permission-denied', 'Caller has no user profile.');
+  }
+  let homeOrgKind = null;
+  if (user && user.homeOrgId) {
+    const orgSnap = await getFirestore().doc(`organizations/${user.homeOrgId}`).get();
+    homeOrgKind = orgSnap.exists ? orgSnap.data().kind || null : null;
+  }
+  const scope = commercialScopeOf(auth.token, user, homeOrgKind);
+  if (scope.kind === 'none') {
+    throw new HttpsError(
+      'permission-denied',
+      'COMMERCIAL_SCOPE_REQUIRED: only a group account manager or a brand account director may create a client.',
+    );
+  }
+  return { uid: auth.uid, user, scope };
+}
+
 module.exports = {
   PARENT_ORG_ID,
   SUPER_EMAILS,
@@ -348,6 +413,9 @@ module.exports = {
   assertParentOrgPrincipal,
   assertCommercialPrincipal,
   assertCommercialPrincipalForResource,
+  assertClientCreator,
+  commercialScopeOf,
+  BRAND_SELLER_ROLES,
   assertDeliveryLead,
   assertSubsidiaryAccessOrParent,
   isParentOrgUser,

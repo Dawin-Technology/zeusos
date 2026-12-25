@@ -47,6 +47,7 @@ import type {
   ServiceContinuity,
 } from '../../types/employee.types';
 import { EMPLOYMENT_STATUS_LABELS } from '../../config/employee.constants';
+import { useEmployeePay } from '../../hooks/useEmployeePay';
 import { validateReinstatement } from '../../utils/reinstatement';
 import { toDateOrNull } from '../../payroll/utils/firestoreDate';
 import { useEmployeeActions } from '../../hooks/useEmployee';
@@ -82,6 +83,7 @@ export function EmployeeReinstateDialog({
   const { reinstate, loading, error } = useEmployeeActions(currentUserId || 'system');
 
   const [reinstatementDate, setReinstatementDate] = useState<string>(todayIso());
+  const currentPay = useEmployeePay(employee);
   const [newStatus, setNewStatus] = useState<Extract<EmploymentStatus, 'active' | 'probation'>>('active');
   const [serviceContinuity, setServiceContinuity] = useState<ServiceContinuity>('continuous');
   const [restoreSystemAccess, setRestoreSystemAccess] = useState(false);
@@ -233,7 +235,7 @@ export function EmployeeReinstateDialog({
               id="reinstate-salary"
               type="number"
               min={0}
-              placeholder={`Currently ${formatMoney(Number(employee.customFields?.basicSalary ?? 0), FUNCTIONAL_CURRENCY)}`}
+              placeholder={`Currently ${formatMoney(currentPay?.basicSalary ?? 0, FUNCTIONAL_CURRENCY)}`}
               value={basicSalary}
               onChange={(e) => setBasicSalary(e.target.value)}
             />

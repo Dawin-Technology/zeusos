@@ -14,6 +14,10 @@ import {
   limit,
 } from 'firebase/firestore';
 import { db } from '@/shared/services/firebase/firestore';
+import {
+  ANALYTICS_TASKS_COLLECTION,
+  OPEN_TASK_STATUSES,
+} from '@/modules/intelligence-layer/utils/analyticsTask';
 import type { Employee, EmployeeSummary, EmployeeSkill } from '@/modules/hr-central/types/employee.types';
 import type {
   RoleProfile,
@@ -537,15 +541,20 @@ class EmployeeAssignmentService {
   async getEmployeeWorkload(
     employeeId: string
   ): Promise<{ current: number; max: number; utilization: number }> {
-    // Query generatedTasks for active tasks assigned to this employee
-    const tasksRef = collection(db, 'generatedTasks');
-    const activeQuery = query(
-      tasksRef,
-      where('assignedTo', '==', employeeId),
-      where('status', 'in', ['pending', 'in_progress', 'blocked'])
-    );
-    const snapshot = await getDocs(activeQuery);
-    const current = snapshot.size;
+    // Open work in generated_tasks (Phase 6.E) is keyed by the person's
+    // sign-in uid, not the employee doc id.
+    const employee = await this.resolveEmployee(employeeId);
+    const uid = (employee as any)?.systemAccess?.userId as string | undefined;
+    let current = 0;
+    if (uid) {
+      const activeQuery = query(
+        collection(db, ANALYTICS_TASKS_COLLECTION),
+        where('assignedToUserId', '==', uid),
+        where('status', 'in', [...OPEN_TASK_STATUSES])
+      );
+      const snapshot = await getDocs(activeQuery);
+      current = snapshot.size;
+    }
 
     // Get max from role profile if available, default to 10
     const maxConcurrent = this.getEmployeeMaxTasks(employeeId);

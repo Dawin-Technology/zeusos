@@ -16,6 +16,7 @@ import {
   updateDoc,
   Timestamp,
 } from 'firebase/firestore';
+import { ANALYTICS_TASKS_COLLECTION, OPEN_TASK_STATUSES, toAnalyticsTask } from '../utils/analyticsTask';
 import { db } from '@/shared/services/firebase/firestore';
 import type { Anomaly } from '../types';
 
@@ -160,8 +161,8 @@ async function generateAnomaliesFromEvents(): Promise<Anomaly[]> {
     );
 
     const tasksQuery = query(
-      collection(db, 'generatedTasks'),
-      where('status', 'in', ['pending', 'in_progress', 'blocked']),
+      collection(db, ANALYTICS_TASKS_COLLECTION),
+      where('status', 'in', [...OPEN_TASK_STATUSES]),
       limit(50)
     );
 
@@ -179,7 +180,7 @@ async function generateAnomaliesFromEvents(): Promise<Anomaly[]> {
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 
     const events = eventsSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
-    const tasks = tasksSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+    const tasks = tasksSnap.docs.map((d: any) => toAnalyticsTask(d.id, d.data()));
 
     // Detect: High severity events spike
     const highSeverityEvents = events.filter((e: any) => e.severity === 'high' || e.severity === 'critical');

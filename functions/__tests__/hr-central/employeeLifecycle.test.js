@@ -138,8 +138,10 @@ test('continuous service keeps the first joining date and can restore the login 
   }, CTX);
   assert.deepEqual(r.updates.employmentDates.joiningDate, D('2024-03-01'));
   assert.equal(r.updates.systemAccess.isActive, true);
-  assert.equal(r.updates.customFields.basicSalary, 2500000);
-  assert.equal(r.updates.customFields.grossSalary, 2900000);
+  assert.equal(r.updates.customFields, undefined, 'pay never goes back on the readable record');
+  assert.equal(r.pay.basicSalary, 2500000);
+  assert.equal(r.pay.grossSalary, 2900000);
+  assert.ok(r.clearFields.includes('customFields.basicSalary'), 'legacy pay is stripped in the same write');
   assert.equal(r.audits.length, 2);
   assert.equal(r.audits[1].field, 'customFields.basicSalary');
   assert.equal(JSON.stringify(r.event.payload).includes('2500000'), false, 'pay never rides the outbox');
@@ -174,12 +176,32 @@ test('a promotion with a pay change moves gross with basic and audits pay on its
   }, CTX);
   assert.equal(r.updates.position.title, 'Senior Designer');
   assert.equal(r.updates.subsidiaryId, 'labyrinth');
-  assert.equal(r.updates.customFields.grossSalary, 3000000);
+  assert.equal(r.updates.customFields, undefined);
+  assert.equal(r.pay.grossSalary, 3000000);
   assert.deepEqual(r.updates.employmentDates.lastPromotionDate, D('2027-01-01'));
   assert.deepEqual(r.updates.employmentDates.lastSalaryReviewDate, D('2027-01-01'));
   assert.deepEqual(r.managerDeltas, [{ employeeId: 'mgr-old', delta: -1 }, { employeeId: 'mgr-new', delta: 1 }]);
   assert.equal(r.audits[1].oldValue, 2000000);
   assert.equal(r.event.payload.payChanged, true);
+});
+
+test('a pay change starts from the pay record when there is one, not from the employee record', () => {
+  const payRecord = { basicSalary: 3000000, housingAllowance: 500000, currency: 'UGX' };
+  const r = plan.planTransfer(employee({ customFields: {} }), {
+    transferType: 'promotion', effectiveDate: '2027-01-01T00:00:00.000Z', reason: REASON,
+    salaryChange: { newBaseSalary: 3200000, changeReason: 'Annual pay review agreed' },
+  }, { ...CTX, payRecord });
+  assert.equal(r.audits[1].oldValue, 3000000);
+  assert.equal(r.pay.grossSalary, 3700000);
+  assert.deepEqual(r.clearFields, []);
+});
+
+test('a transfer without a pay change writes no pay record', () => {
+  const r = plan.planTransfer(employee(), {
+    transferType: 'lateral_move', effectiveDate: '2027-01-01T00:00:00.000Z', reason: REASON, newTitle: 'Art Director',
+  }, CTX);
+  assert.equal(r.pay, null);
+  assert.deepEqual(r.clearFields, []);
 });
 
 test('a transfer must change something, name a real company, and not target a leaver', () => {
@@ -251,6 +273,10 @@ test('callable: a transfer writes the employee, both managers, the audit trail a
   assert.equal(events[0].eventType, 'EmployeeTransferred');
   assert.equal(events[0].aggregateType, 'Employee');
   assert.equal(events[0].payload.employeeNumber, 'ZG-0001');
+  assert.equal(dump['employee_pay/emp-1'].basicSalary, 2600000);
+  assert.equal(dump['employee_pay/emp-1'].grossSalary, 3000000);
+  assert.equal(dump['employee_pay/emp-1'].updatedBy, 'hr-1');
+  assert.equal(JSON.stringify(events[0].payload).includes('2600000'), false, 'pay never rides the outbox');
 });
 
 test('callable: refuses before reading when the caller is not HR, and writes nothing on a refusal', async () => {

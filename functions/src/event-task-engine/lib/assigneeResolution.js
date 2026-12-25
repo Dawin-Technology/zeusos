@@ -22,11 +22,11 @@ const { TASKS_COLLECTION, ACTIVE_STATUSES, ASSIGNED_STATUS, assigneeOf, historyE
 const { loadDirectory, findOwnerUser } = require('./peopleDirectory');
 const { deescalatedPriority } = require('./taskPriority');
 
-const ROLE_ASSIGNMENTS_COLLECTION = 'role_assignment';
+const { loadCurrentRoleAssignments, ROLE_ASSIGNMENT_COLLECTION: ROLE_ASSIGNMENTS_COLLECTION } = require('../../hr-central/lib/roleAssignments');
 
+/** Current holders only: active and inside their effective dates. */
 async function loadRoleAssignments(db) {
-  const snap = await db.collection(ROLE_ASSIGNMENTS_COLLECTION).where('status', '==', 'active').get();
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  return loadCurrentRoleAssignments(db);
 }
 
 /** Open-task count per uid, for least-loaded ranking. */

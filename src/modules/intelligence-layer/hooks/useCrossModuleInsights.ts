@@ -14,6 +14,7 @@ import {
   doc,
   updateDoc,
 } from 'firebase/firestore';
+import { ANALYTICS_TASKS_COLLECTION, toAnalyticsTask } from '../utils/analyticsTask';
 import { db } from '@/shared/services/firebase/firestore';
 import type { CrossModuleInsight } from '../types';
 
@@ -117,7 +118,7 @@ async function generateCrossModuleInsights(): Promise<CrossModuleInsight[]> {
     );
 
     const tasksQuery = query(
-      collection(db, 'generatedTasks'),
+      collection(db, ANALYTICS_TASKS_COLLECTION),
       orderBy('createdAt', 'desc'),
       limit(100)
     );
@@ -132,7 +133,7 @@ async function generateCrossModuleInsights(): Promise<CrossModuleInsight[]> {
     ]);
 
     const events = eventsSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
-    const tasks = tasksSnap.docs.map((d: any) => ({ id: d.id, ...d.data() }));
+    const tasks = tasksSnap.docs.map((d: any) => toAnalyticsTask(d.id, d.data()));
     const insights: CrossModuleInsight[] = [];
     const now = new Date();
 
@@ -147,7 +148,7 @@ async function generateCrossModuleInsights(): Promise<CrossModuleInsight[]> {
     });
 
     tasks.forEach((t: any) => {
-      moduleTaskCounts[t.sourceModule] = (moduleTaskCounts[t.sourceModule] || 0) + 1;
+      moduleTaskCounts[t.sourceModule ?? 'unknown'] = (moduleTaskCounts[t.sourceModule ?? 'unknown'] || 0) + 1;
     });
 
     const activeModules = Object.keys(moduleEvents);

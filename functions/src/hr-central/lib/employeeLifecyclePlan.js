@@ -20,6 +20,8 @@
 
 'use strict';
 
+const { payOf, legacyPayPaths } = require('./employeePay');
+
 const STATUSES = ['active', 'probation', 'suspended', 'notice_period', 'on_leave', 'terminated', 'resigned', 'retired'];
 const TERMINAL_STATUSES = ['terminated', 'resigned', 'retired'];
 const TERMINATION_REASONS = ['resignation', 'dismissal', 'redundancy', 'contract_end', 'retirement', 'death', 'mutual_agreement', 'abandonment', 'medical', 'other'];
@@ -293,15 +295,16 @@ function planReinstatement(employee, input, context) {
     reason: `Reinstated (${serviceContinuity === 'continuous' ? 'continuous service' : 'break in service'}): ${reason}`,
     effectiveDate: reinstatementDate,
   }];
+  let pay = null;
   if (input.basicSalary !== undefined && input.basicSalary !== null) {
-    const pay = planBasicSalary(employee, money(input.basicSalary, 'Basic salary'));
-    updates.customFields = pay.customFields;
+    pay = planBasicSalary(employee, money(input.basicSalary, 'Basic salary'), context && context.payRecord);
     audits.push({ action: 'updated', field: 'customFields.basicSalary', oldValue: pay.oldBasicSalary, newValue: pay.newBasicSalary, reason: `Reinstatement: ${reason}`, effectiveDate: reinstatementDate });
   }
 
   return {
     updates,
-    clearFields: ['terminationReason', 'terminationNotes'],
+    clearFields: ['terminationReason', 'terminationNotes', ...(pay ? pay.clearFields : [])],
+    pay: pay ? pay.record : null,
     audits,
     event: {
       eventType: 'EmployeeReinstated',
@@ -316,19 +319,23 @@ function planReinstatement(employee, input, context) {
   };
 }
 
-/** Pay lives in `customFields`; gross stays basic plus every allowance, as the employee form computes it. */
-function planBasicSalary(employee, newBasicSalary) {
-  const fields = employee.customFields || {};
-  const allowances = ['housingAllowance', 'transportAllowance', 'lunchAllowance', 'otherAllowances']
-    .reduce((sum, key) => sum + (Number(fields[key]) || 0), 0);
+/**
+ * A new basic salary. Pay lives in `employee_pay/{id}` (lib/employeePay.js);
+ * gross stays basic plus every allowance. Any pay still on the employee's
+ * `customFields` is deleted in the same write, so it never comes back there.
+ */
+function planBasicSalary(employee, newBasicSalary, payRecord) {
+  const current = payOf(payRecord, employee);
+  const allowances = current.grossSalary - current.basicSalary;
   return {
-    oldBasicSalary: Number(fields.basicSalary) || 0,
+    oldBasicSalary: current.basicSalary,
     newBasicSalary,
-    customFields: { ...fields, basicSalary: newBasicSalary, grossSalary: newBasicSalary + allowances },
+    record: { ...current, basicSalary: newBasicSalary, grossSalary: newBasicSalary + allowances },
+    clearFields: legacyPayPaths(employee),
   };
 }
 
-function planTransfer(employee, input) {
+function planTransfer(employee, input, context) {
   if (TERMINAL_STATUSES.includes(employee.employmentStatus)) {
     refuse('wrong_state', 'This person has left. Reinstate them before changing their position.');
   }
@@ -371,8 +378,7 @@ function planTransfer(employee, input) {
   let pay = null;
   if (salaryChange) {
     const changeReason = text(salaryChange.changeReason, { field: 'Reason for the pay change', min: 10, max: 500, required: true });
-    pay = planBasicSalary(employee, money(salaryChange.newBaseSalary, 'New basic salary'));
-    updates.customFields = pay.customFields;
+    pay = planBasicSalary(employee, money(salaryChange.newBaseSalary, 'New basic salary'), context && context.payRecord);
     updates.employmentDates = { ...updates.employmentDates, lastSalaryReviewDate: effectiveDate };
     // Its own entry, keyed on the field, so "what was this person paid on date X" can be answered.
     audits.push({ action: 'updated', field: 'customFields.basicSalary', oldValue: pay.oldBasicSalary, newValue: pay.newBasicSalary, reason: `${transferType}: ${changeReason}`, effectiveDate });
@@ -382,7 +388,8 @@ function planTransfer(employee, input) {
   const newManager = position.reportingTo || null;
   return {
     updates,
-    clearFields: [],
+    clearFields: pay ? pay.clearFields : [],
+    pay: pay ? pay.record : null,
     audits,
     managerDeltas: oldManager === newManager ? [] : [
       ...(oldManager ? [{ employeeId: oldManager, delta: -1 }] : []),

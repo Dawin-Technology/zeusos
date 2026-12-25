@@ -45,6 +45,7 @@ import {
   TableRow,
 } from '@/core/components/ui/table';
 import { useOvertime } from '../hooks/usePayrollRecords';
+import { useEmployeePayRecords } from '../../hooks/useEmployeePay';
 import type { OvertimeType, OvertimeStatus, CreateOvertimeInput, OvertimeEntry } from '../types/payroll-records.types';
 import type { WorkSchedule } from '../../types/employee.types';
 import {
@@ -97,6 +98,7 @@ export function OvertimeTab({ period, employees }: OvertimeTabProps) {
     endDate: `${period}-31`,
   });
 
+  const { payFor } = useEmployeePayRecords();
   const [showAddDialog, setShowAddDialog] = useState(false);
   const [showApproveDialog, setShowApproveDialog] = useState<OvertimeEntry | null>(null);
   const [editTarget, setEditTarget] = useState<OvertimeEntry | null>(null);
@@ -136,7 +138,7 @@ export function OvertimeTab({ period, employees }: OvertimeTabProps) {
   // salary is set — we refuse to record overtime rather than invent a rate.
   const getHourlyRate = (employeeId: string): number => {
     const emp = employees.find(e => e.id === employeeId);
-    const basicSalary = Number(emp?.customFields?.basicSalary) || 0;
+    const basicSalary = payFor(emp).basicSalary;
     return getBaselineHourlyRate(basicSalary, emp?.workSchedule);
   };
 

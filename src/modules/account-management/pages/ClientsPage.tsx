@@ -20,6 +20,9 @@ import type { Client, ClientStatus } from '@/modules/contracts/types/client.type
 import type { MSA } from '@/modules/contracts/types/msa.types';
 import type { SOW } from '@/modules/contracts/types/sow.types';
 import type { SubsidiaryId } from '@/core/settings/types';
+import { useCurrentDawinUser } from '@/core/settings';
+import { resolveCommercialScope } from '@/core/settings/org-kind';
+import { useAuth } from '@/core/hooks/useAuth';
 import { PageHero, Pill, type RagTone } from '@/shared/components/refresh';
 import { BrandChip, type SubBrandId } from '@/shared/components/zeus-ui';
 import { formatMinor } from '../utils/money';
@@ -56,18 +59,30 @@ function initials(name: string): string {
     .toUpperCase();
 }
 
+/** The clients a viewer may list: all for the group, own brand for a brand AD. Exported for tests. */
+export function clientsInScope(clients: Client[], brandScopeId: string | null): Client[] {
+  if (!brandScopeId) return clients;
+  return clients.filter((c) => c.primaryBrandId === brandScopeId);
+}
+
 export default function ClientsPage() {
   const navigate = useNavigate();
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [showArchived, setShowArchived] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | ClientStatus>('all');
+  const { user } = useAuth();
+  const { dawinUser } = useCurrentDawinUser();
+  // Group AMs see every client; a brand's own AD sees only clients whose
+  // primaryBrandId is their brand (TECH-DEL-2026-0058).
+  const scope = resolveCommercialScope(user?.email, dawinUser as Parameters<typeof resolveCommercialScope>[1]);
+  const brandScopeId = scope.kind === 'brand' ? scope.brandId : null;
 
   useEffect(() => {
     let cancelled = false;
     const unsub = subscribeClients(async (clients) => {
       const enriched: Row[] = [];
-      for (const c of clients) {
+      for (const c of clientsInScope(clients, brandScopeId)) {
         const [msas, sows] = await Promise.all([
           listMsasForClient(c.id).catch(() => [] as MSA[]),
           listSowsForClient(c.id).catch(() => [] as SOW[]),
@@ -94,7 +109,7 @@ export default function ClientsPage() {
       cancelled = true;
       unsub();
     };
-  }, []);
+  }, [brandScopeId]);
 
   const visibleRows = useMemo(
     () =>

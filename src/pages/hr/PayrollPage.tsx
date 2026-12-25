@@ -79,6 +79,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/core/components/ui/t
 import { RagBadge, KPICard, KPIGrid } from '@/shared/components/data-display';
 
 import { useEmployee, useAllEmployees } from '@/modules/hr-central/hooks/useEmployee';
+import { useEmployeePayRecords } from '@/modules/hr-central/hooks/useEmployeePay';
 import { PAYABLE_EMPLOYMENT_STATUSES, isOnPayroll } from '@/modules/hr-central/payroll/constants/payable-statuses';
 import AttendanceTab from '@/modules/hr-central/payroll/components/AttendanceTab';
 import AdvancesTab from '@/modules/hr-central/payroll/components/AdvancesTab';
@@ -156,11 +157,13 @@ export function PayrollPage() {
   // Consultants are on the register but off payroll: their fees are a
   // payable with withholding (finance hand-off), never a payslip.
   const employees = useMemo(() => roster.filter(isOnPayroll), [roster]);
+  // Pay is read from its own record, never from the employee everyone can read.
+  const { payFor } = useEmployeePayRecords();
   const consultants = useMemo(
     () => roster
       .filter((e) => !isOnPayroll(e) && (!currentSubsidiary?.id || String(e.subsidiaryId) === String(currentSubsidiary.id)))
-      .map((e) => ({ id: e.id, fullName: e.fullName, title: e.title, monthlyFee: Number(e.customFields?.basicSalary) || 0 })),
-    [roster, currentSubsidiary?.id],
+      .map((e) => ({ id: e.id, fullName: e.fullName, title: e.title, monthlyFee: payFor(e).basicSalary })),
+    [roster, currentSubsidiary?.id, payFor],
   );
 
   // Selected period — defaults to the current month, but users can step
@@ -296,13 +299,7 @@ export function PayrollPage() {
       // payable (paid leave), matching the batch engine's allowlist.
       .filter(emp => (PAYABLE_EMPLOYMENT_STATUSES as readonly string[]).includes(emp.employmentStatus))
       .map(emp => {
-        // Get salary from customFields or use defaults
-        const customFields = emp.customFields || {};
-        const basicSalary = customFields.basicSalary || 0;
-        const housingAllowance = customFields.housingAllowance || 0;
-        const transportAllowance = customFields.transportAllowance || 0;
-        const lunchAllowance = customFields.lunchAllowance || 0;
-        const otherAllowances = customFields.otherAllowances || 0;
+        const { basicSalary, housingAllowance, transportAllowance, lunchAllowance, otherAllowances } = payFor(emp);
         
         // Get overtime and advances for this employee
         const overtimePay = overtimeByEmployee[emp.id] || 0;
@@ -338,7 +335,7 @@ export function PayrollPage() {
         };
       })
       .filter(item => item.grossPay > 0); // Only include employees with salary data
-  }, [employees, overtimeByEmployee, advancesByEmployee]);
+  }, [employees, overtimeByEmployee, advancesByEmployee, payFor]);
 
   // The batch is authoritative for its period; the preview only fills in
   // for a month that has not been run.
@@ -454,10 +451,10 @@ export function PayrollPage() {
           }
         : {
             basicSalary: item.basicSalary,
-            housingAllowance: customFields.housingAllowance || 0,
-            transportAllowance: customFields.transportAllowance || 0,
-            lunchAllowance: customFields.lunchAllowance || 0,
-            otherAllowances: customFields.otherAllowances || 0,
+            housingAllowance: payFor(emp).housingAllowance,
+            transportAllowance: payFor(emp).transportAllowance,
+            lunchAllowance: payFor(emp).lunchAllowance,
+            otherAllowances: payFor(emp).otherAllowances,
           },
       deductions: {
         paye: item.paye,

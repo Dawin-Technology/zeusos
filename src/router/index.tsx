@@ -82,6 +82,7 @@ const MCPPairingPage = lazyWithRetry(() => import('@/pages/mcp/MCPPairingPage'))
 import { ModuleLanding } from '@/shared/navigation/ModuleLanding';
 import { ParentOrgGuard } from '@/router/guards/ParentOrgGuard';
 import { BrandAccessGuard } from '@/router/guards/BrandAccessGuard';
+import { BrandSellerGuard } from '@/router/guards/BrandSellerGuard';
 const RateCardsPage      = lazyWithRetry(() => import('@/modules/pricing/pages/RateCardsPage'));
 const RateCardEditorPage = lazyWithRetry(() => import('@/modules/pricing/pages/RateCardEditorPage'));
 const QuoteBuilderPage   = lazyWithRetry(() => import('@/modules/pricing/pages/QuoteBuilderPage'));
@@ -406,14 +407,15 @@ export const router = createBrowserRouter([
       { path: 'dashboard', element: <Navigate to="/strategy" replace /> },
 
       // Account Management — Phase 3.D commercial core.
-      // ADR-2026-05-25 §2.Q2 (UI layer 4.3) — list routes stay on
-      // AMAccessGuard (parent-org only) since they expose the whole
-      // client roster; per-client detail routes use BrandAccessGuard,
+      // ADR-2026-05-25 §2.Q2 (UI layer 4.3) — the client list and
+      // "New client" use BrandSellerGuard: group AMs see every client, a
+      // brand's own AD sees and creates only that brand's (TECH-DEL-2026-0058);
+      // per-client detail routes use BrandAccessGuard,
       // which accepts PARENT principals OR the home brand AD of the
       // client. Routes that key on a master_job resolve clientId via
       // `master_jobs/{id}.clientId`.
-      { path: 'clients',                                                        element: <PageWrapper><AMAccessGuard><AMClientsPage /></AMAccessGuard></PageWrapper> },
-      { path: 'clients/new',                                                    element: <PageWrapper><AMAccessGuard><AMClientCreatePage /></AMAccessGuard></PageWrapper> },
+      { path: 'clients',                                                        element: <PageWrapper><BrandSellerGuard><AMClientsPage /></BrandSellerGuard></PageWrapper> },
+      { path: 'clients/new',                                                    element: <PageWrapper><BrandSellerGuard><AMClientCreatePage /></BrandSellerGuard></PageWrapper> },
       { path: 'clients/:clientId',                                              element: <PageWrapper><BrandAccessGuard><AMClientDetailPage /></BrandAccessGuard></PageWrapper> },
       { path: 'clients/:clientId/msas/new',                                     element: <PageWrapper><BrandAccessGuard><AMMSAEditorPage /></BrandAccessGuard></PageWrapper> },
       { path: 'clients/:clientId/msas/:msaId',                                  element: <PageWrapper><BrandAccessGuard><AMMSAEditorPage /></BrandAccessGuard></PageWrapper> },

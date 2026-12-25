@@ -121,18 +121,18 @@ function sortedUids(users) {
     .map((u) => u.uid);
 }
 
-/** Holders of a role profile, through active role_assignments → employees → uid. */
+/** Holders of a role profile, through current role_assignment docs → employees → uid. */
 async function roleProfileHolders(db, roleProfileId) {
   const { resolvePersonUid } = require('../event-task-engine/lib/peopleDirectory');
-  let snap;
+  const { loadCurrentRoleAssignments } = require('../hr-central/lib/roleAssignments');
+  let assignments;
   try {
-    snap = await db.collection('role_assignments').where('status', '==', 'active').where('roleProfileId', '==', roleProfileId).get();
+    assignments = await loadCurrentRoleAssignments(db, { roleProfileId });
   } catch {
     return [];
   }
   const uids = [];
-  for (const d of snap.docs) {
-    const a = d.data() || {};
+  for (const a of assignments) {
     const key = a.userId || a.employeeId;
     if (!key) continue;
     const person = await resolvePersonUid(db, String(key));

@@ -18,6 +18,8 @@ import {
   limit as firestoreLimit
 } from 'firebase/firestore';
 import { db } from '../../../../shared/services/firebase/firestore';
+import { payOf } from '../../services/employeePay';
+import { getEmployeePayRecord } from '../../services/employeePay.service';
 
 import {
   EmployeePayroll,
@@ -1222,17 +1224,17 @@ async function getActiveContract(employeeId: string): Promise<Contract | null> {
     return { id: snapshot.docs[0].id, ...snapshot.docs[0].data() } as Contract;
   }
 
-  // Fallback: derive a minimal contract from the employee record's
-  // customFields. PayrollPage's "live" view reads salary directly from
-  // there (basicSalary + housing/transport/lunch/other allowances) — so
-  // before formal contracts are uploaded, the calculator can run off
-  // the same data instead of throwing "No active contract found".
+  // Fallback: derive a minimal contract from the person's pay record
+  // (`employee_pay`, services/employeePay.ts; the legacy customFields until
+  // the copy has run). PayrollPage's "live" view reads the same figures, so
+  // before formal contracts are uploaded the calculator can run off them
+  // instead of throwing "No active contract found".
   const empRef = doc(db, EMPLOYEE_COLLECTION, employeeId);
   const empSnap = await withTimeout(getDoc(empRef), 'Load');
   if (!empSnap.exists()) return null;
-  const data = empSnap.data() as Record<string, unknown>;
-  const cf = (data.customFields ?? {}) as Record<string, unknown>;
-  const baseSalary = Number(cf.basicSalary) || 0;
+  const data = empSnap.data() as { customFields?: Record<string, unknown> };
+  const cf = payOf(await getEmployeePayRecord(employeeId), data);
+  const baseSalary = cf.basicSalary;
   if (baseSalary <= 0) return null;
 
   const allowanceFields: Array<{
@@ -1250,7 +1252,7 @@ async function getActiveContract(employeeId: string): Promise<Contract | null> {
     .map(({ key, type, name }) => ({
       type,
       name,
-      amount: Number(cf[key]) || 0,
+      amount: cf[key as keyof typeof cf] as number,
       frequency: 'monthly' as const,
       taxable: type !== 'lunch', // Conservative default: non-cash perks vary
     }))

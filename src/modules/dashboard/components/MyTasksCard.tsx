@@ -4,7 +4,7 @@
  * is visible on the landing surface rather than buried under /intelligence.
  *
  * Reuses `useEmployeeTaskInbox` (resolves the caller's employee doc + the
- * realtime `generatedTasks` subscription) and shows the top open tasks with a
+ * realtime `generated_tasks` subscription) and shows the top open tasks with a
  * priority chip + due date, deep-linking to the full inbox at
  * `/intelligence/inbox`.
  */
