@@ -131,12 +131,26 @@ staff or a holder of an HR or finance role. Batches, runs, payslips and
 revisions are never deleted from a client.
 
 **Still client-written.** The engine computes and writes from the browser
-under those rules, as in DawinOS; it was not rebuilt as callables. Salary
-itself still lives in `employees.customFields` and is set through the
-employee form or the transfer action, which only parent-org staff can use,
-but which any signed-in user can still read on the employee record. Moving
-pay off the readable record and the engine behind callables is the main
-follow-up.
+under those rules, as in DawinOS; it was not rebuilt as callables. Moving
+the engine behind callables is the main follow-up.
+
+**Pay is off the employee record (2026-12-25, TECH-DEL-2026-0045 part 1).**
+Everyone signed in reads `employees/{id}`, so pay no longer lives there. It
+is in `employee_pay/{employeeId}` (basic, the four allowances, gross,
+currency; `functions/src/hr-central/lib/employeePay.js` ↔
+`src/modules/hr-central/services/employeePay.ts`, lockstep-tested), read by
+`canRunPayroll()` and set by parent-org staff through the employee form;
+`employeeLifecycleAction` writes it on a promotion or reinstatement. The rules
+refuse any write that puts a pay key into an employee's `customFields`. Every
+reader (the form, the Payroll page, overtime rates, the calculator's
+no-contract fallback, labour rates, consultant fees, the settlement,
+reinstatement and transfer dialogs) goes through `payOf`, which falls back to
+the legacy `customFields` until the one-off move has run:
+`node scripts/backfill-employee-pay.cjs` (dry run; `--apply` copies and
+strips in one batch per person, never overwrites a pay record, prints no
+amounts). Deploy rules, functions and hosting of the same commit, then run
+it. Bank accounts, national IDs, TIN and NSSF numbers are still on the
+readable record: the next thing to move.
 
 **Not in PR 2:** payroll PDF report formats (ZeusOS has no report-format
 settings; the built-in look applies), QuickBooks payroll journals.

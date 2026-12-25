@@ -56,6 +56,8 @@ beforeAll(async () => {
       employmentPeriods: [{ startDate: '2025-01-06' }],
     });
     await setDoc(doc(db, 'employees', 'emp-hr-1', 'audit', 'a1'), { action: 'created' });
+    await setDoc(doc(db, 'employees', 'emp-legacy'), { firstName: 'Old', customFields: { basicSalary: 1000, nssfNumber: 'N1' } });
+    await setDoc(doc(db, 'employee_pay', 'emp-hr-1'), { employeeId: 'emp-hr-1', basicSalary: 2000000, grossSalary: 2000000, currency: 'UGX' });
     for (const name of [...LEAVE_HR_ONLY, ...LEAVE_OPEN_READ, ...PAYROLL, ...CALLABLE_ONLY]) {
       await setDoc(doc(db, name, 'seed'), { employeeId: 'emp-hr-1', status: 'pending_approval' });
     }
@@ -105,6 +107,32 @@ describe('employees', () => {
     const db = as(PARENT_ADMIN_UID);
     await assertFails(updateDoc(doc(db, 'employees', 'emp-hr-1', 'audit', 'a1'), { action: 'rewritten' }));
     await assertFails(deleteDoc(doc(db, 'employees', 'emp-hr-1', 'audit', 'a1')));
+  });
+});
+
+describe('pay', () => {
+  test('pay is read only by whoever runs payroll', async () => {
+    await assertSucceeds(getDoc(doc(as(PARENT_ADMIN_UID), 'employee_pay', 'emp-hr-1')));
+    await assertFails(getDoc(doc(as(SUBSIDIARY_USER_UID), 'employee_pay', 'emp-hr-1')));
+  });
+
+  test('parent-org staff set pay on its own record, with pay keys only; a brand member cannot', async () => {
+    const ok = { employeeId: 'emp-hr-2', basicSalary: 1500000, grossSalary: 1500000, currency: 'UGX' };
+    await assertSucceeds(setDoc(doc(as(PARENT_ADMIN_UID), 'employee_pay', 'emp-hr-2'), ok));
+    await assertFails(setDoc(doc(as(PARENT_ADMIN_UID), 'employee_pay', 'emp-hr-4'), { ...ok, employeeId: 'emp-hr-4', bankAccountNumber: '1' }));
+    await assertFails(setDoc(doc(as(PARENT_ADMIN_UID), 'employee_pay', 'emp-hr-5'), { ...ok }));
+    await assertFails(setDoc(doc(as(SUBSIDIARY_USER_UID), 'employee_pay', 'emp-hr-2'), ok));
+    await assertFails(deleteDoc(doc(as(PARENT_ADMIN_UID), 'employee_pay', 'emp-hr-1')));
+  });
+
+  test('no write puts pay back on the readable employee record', async () => {
+    const db = as(PARENT_ADMIN_UID);
+    await assertFails(setDoc(doc(db, 'employees', 'emp-hr-6'), { firstName: 'P', customFields: { basicSalary: 1 } }));
+    await assertFails(updateDoc(doc(db, 'employees', 'emp-hr-1'), { customFields: { grossSalary: 1 } }));
+    // A legacy record can be edited around its pay, or have all of it removed, never changed.
+    await assertSucceeds(updateDoc(doc(db, 'employees', 'emp-legacy'), { preferredName: 'O' }));
+    await assertFails(updateDoc(doc(db, 'employees', 'emp-legacy'), { customFields: { basicSalary: 5, nssfNumber: 'N1' } }));
+    await assertSucceeds(updateDoc(doc(db, 'employees', 'emp-legacy'), { customFields: { nssfNumber: 'N1' } }));
   });
 });
 

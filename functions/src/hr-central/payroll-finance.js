@@ -33,6 +33,7 @@ if (!admin.apps.length) admin.initializeApp();
 const OPTIONS = { region: 'europe-west1', cors: ALLOWED_ORIGINS, memory: '256MiB' };
 const METHODS = 'payeePaymentMethods';
 const EMPLOYEES = 'employees';
+const { EMPLOYEE_PAY_COLLECTION } = require('./lib/employeePay');
 const BATCHES = 'payrollBatches';
 const PAYSLIPS = 'payroll';
 const REMITTANCES = 'payrollRemittances';
@@ -230,7 +231,8 @@ async function generateConsultantFees({ db, input, actor, at, appendEvent }) {
   for (const d of snap.docs) {
     const employee = { ...d.data(), id: d.id };
     if (only && employee.subsidiaryId !== only) continue;
-    const result = plan.planConsultantFee(employee, year, month, ctx);
+    const paySnap = await db.collection(EMPLOYEE_PAY_COLLECTION).doc(d.id).get();
+    const result = plan.planConsultantFee(employee, year, month, { ...ctx, payRecord: paySnap.exists ? paySnap.data() : null });
     if (!result.mint) { skipped.push({ employeeId: d.id, code: result.code, reason: result.reason }); continue; }
     const body = plan.withDefaultMethod(result.doc, defaults.get(d.id) || null);
     const ref = db.collection(queueCol(body.companyId)).doc(result.id);

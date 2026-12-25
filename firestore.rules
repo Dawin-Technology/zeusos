@@ -1704,13 +1704,26 @@ service cloud.firestore {
     // they left) moves only through the `employeeLifecycleAction` callable,
     // so no client write may touch those keys, lockstep with
     // PROTECTED_EMPLOYEE_FIELDS in functions/src/hr-central/lib/employeeLifecyclePlan.js.
+    //
+    // Pay is not on this record: everyone signed in reads it. It lives in
+    // `employee_pay/{employeeId}` below. No write may put a pay key into
+    // `customFields`; an edit either leaves the legacy keys untouched or
+    // removes all of them. Lockstep with PAY_FIELDS in
+    // functions/src/hr-central/lib/employeePay.js.
+    function employeePayKeys() {
+      return ['basicSalary', 'housingAllowance', 'transportAllowance', 'lunchAllowance', 'otherAllowances', 'grossSalary', 'currency'];
+    }
     match /employees/{employeeId} {
       allow read: if isAuthenticated();
-      allow create: if isParentOrgPrincipal();
+      allow create: if isParentOrgPrincipal()
+        && !request.resource.data.get('customFields', {}).keys().hasAny(employeePayKeys());
       allow update: if isParentOrgPrincipal()
         && resource != null
         && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['employmentStatus', 'employmentPeriods', 'terminationReason', 'terminationNotes']);
+             .hasAny(['employmentStatus', 'employmentPeriods', 'terminationReason', 'terminationNotes'])
+        && (!request.resource.data.get('customFields', {}).keys().hasAny(employeePayKeys())
+            || !request.resource.data.get('customFields', {}).diff(resource.data.get('customFields', {}))
+                 .affectedKeys().hasAny(employeePayKeys()));
       allow delete: if isAdmin();
 
       // Audit trail: appended, never changed.
@@ -1769,6 +1782,17 @@ service cloud.firestore {
     // never deleted from a client.
     function canRunPayroll() {
       return isParentOrgPrincipal() || isHR() || isFinance();
+    }
+
+    // A person's pay (functions/src/hr-central/lib/employeePay.js): read by
+    // whoever runs payroll, set by parent-org staff through the employee
+    // form. The lifecycle callable writes it with the Admin SDK on a
+    // promotion or a reinstatement. Never deleted from a client.
+    match /employee_pay/{employeeId} {
+      allow read: if canRunPayroll();
+      allow create, update: if isParentOrgPrincipal()
+        && request.resource.data.keys().hasOnly(employeePayKeys().concat(['employeeId', 'updatedAt', 'updatedBy']))
+        && request.resource.data.employeeId == employeeId;
     }
 
     match /attendance/{recordId} {

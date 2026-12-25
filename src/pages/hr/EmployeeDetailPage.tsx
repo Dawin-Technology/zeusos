@@ -29,6 +29,7 @@ import { useAuth } from '@/integration/store';
 import { useCurrentDawinUser, createUser, getUserByUid } from '@/core/settings';
 
 import { useDirectReports, useEmployee } from '@/modules/hr-central/hooks/useEmployee';
+import { useEmployeePay } from '@/modules/hr-central/hooks/useEmployeePay';
 import { useLeaveRequests } from '@/modules/hr-central/leave/hooks/useLeave';
 import { RoleAssignmentSection } from '@/modules/hr-central/components/employees';
 import { SubsidiaryAllocationsCard } from '@/modules/hr-central/components/employees/SubsidiaryAllocationsCard';
@@ -228,6 +229,8 @@ export function EmployeeDetailPage() {
   const access = useMemo(() => resolveProfileAccess(authEmail, dawinUser), [authEmail, dawinUser]);
 
   const { employee, loading, error, refresh } = useEmployee(employeeId || null);
+  // Pay is read from its own record; a reader without payroll access gets none.
+  const pay = useEmployeePay(employee);
   const { reports } = useDirectReports(employee ? employee.id : null);
   const leaveFilter = useMemo(() => ({ employeeId: employeeId ?? '' }), [employeeId]);
   const leave = useLeaveRequests(employeeId ? 'all' : '', leaveFilter);
@@ -301,7 +304,7 @@ export function EmployeeDetailPage() {
                 <SalaryRevisionPanel
                   employeeId={employee.id}
                   employeeName={fullName}
-                  currentBasicSalary={Number(employee.customFields?.basicSalary) || 0}
+                  currentBasicSalary={pay?.basicSalary ?? 0}
                   currentUserId={actor}
                 />
               )}
@@ -375,7 +378,7 @@ export function EmployeeDetailPage() {
             fullName,
             currentTitle: employee.position?.title,
             currentDepartmentId: employee.position?.departmentId,
-            currentBasicSalary: Number(employee.customFields?.basicSalary) || 0,
+            currentBasicSalary: pay?.basicSalary ?? 0,
           }}
           currentUserId={actor}
           onClose={() => setTransferDialogOpen(false)}

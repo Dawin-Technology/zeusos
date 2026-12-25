@@ -13,6 +13,8 @@
 
 'use strict';
 
+const { payOf } = require('./employeePay');
+
 const { destinationFromMethod, normalizeNetwork } = require('./payeeMethodPolicy');
 
 /** Withholding on resident professional and consultancy fees (Uganda). */
@@ -173,11 +175,12 @@ function planConsultantFee(employee, year, month, ctx) {
   const left = toDate(dates.lastWorkingDate || dates.exitDate);
   if (left && left < monthStart) return skip('engagement_ended', `${name}'s engagement ended ${left.toISOString().slice(0, 10)}.`);
 
-  const custom = e.customFields || {};
-  const fee = Number(custom.basicSalary);
-  if (!(Number.isFinite(fee) && fee > 0)) return skip('no_fee', `${name} has no monthly fee on record.`);
+  // The fee is the basic pay on the pay record (lib/employeePay.js), or on a not-yet-moved employee record.
+  const pay = payOf((ctx && ctx.payRecord) || null, e);
+  const fee = pay.basicSalary;
+  if (!(fee > 0)) return skip('no_fee', `${name} has no monthly fee on record.`);
   if (!e.subsidiaryId) return skip('no_company', `${name} has no company to owe the fee from.`);
-  const currency = String(custom.currency || FUNCTIONAL_CURRENCY).toUpperCase();
+  const currency = pay.currency;
   if (currency !== FUNCTIONAL_CURRENCY) return skip('other_currency', `${name}'s fee is in ${currency}; raise it by hand.`);
 
   const amount = Math.round(fee);

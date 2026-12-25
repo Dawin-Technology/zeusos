@@ -15,6 +15,8 @@ import { getPayrollHistory } from '@/modules/hr-central/payroll/services/payroll
 import { calculateNSSF } from '@/modules/hr-central/payroll/utils/tax-calculator';
 import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { db } from '@/shared/services/firebase';
+import { payOf } from '@/modules/hr-central/services/employeePay';
+import { getEmployeePayRecord } from '@/modules/hr-central/services/employeePay.service';
 import {
   resolvePricingAssumptions,
   type PricingAssumptions,
@@ -349,19 +351,13 @@ async function getEmployeeMonthlyCompensation(
     console.warn('[laborRate] contract read failed for', employeeId, err);
   }
 
-  // Final fallback: salary fields stashed on the employee record itself
-  // (matches the shape PayrollPage uses for live payroll calculation).
+  // Final fallback: the person's pay record (`employee_pay`), or the legacy
+  // customFields on the employee until the copy has run.
   try {
     const employeeSnap = await getDoc(doc(db, 'employees', employeeId));
     if (employeeSnap.exists()) {
-      const data = employeeSnap.data() as Record<string, unknown>;
-      const cf = (data.customFields ?? {}) as Record<string, unknown>;
-      const gross =
-        (Number(cf.basicSalary) || 0) +
-        (Number(cf.housingAllowance) || 0) +
-        (Number(cf.transportAllowance) || 0) +
-        (Number(cf.lunchAllowance) || 0) +
-        (Number(cf.otherAllowances) || 0);
+      const data = employeeSnap.data() as { customFields?: Record<string, unknown> };
+      const gross = payOf(await getEmployeePayRecord(employeeId), data).grossSalary;
       if (gross > 0) {
         // Burden with employer NSSF for parity with the payroll path.
         return { amount: applyEmployerNSSF(gross), source: 'employee_record' };

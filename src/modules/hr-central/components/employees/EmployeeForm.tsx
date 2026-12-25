@@ -54,6 +54,9 @@ import { EMPLOYEE_COMPANY_OPTIONS, employeeCompanyLabel, DEPARTMENT_OPTIONS, dep
 import { joiningDateProblem } from '../../utils/joiningDate';
 import { currentStaffOptions } from '../../utils/staffStanding';
 import { FUNCTIONAL_CURRENCY } from '@/shared/constants/functionalCurrency';
+import { useAuth } from '@/shared/hooks';
+import { payOf, withoutPay, type EmployeePay } from '../../services/employeePay';
+import { getEmployeePayRecord, saveEmployeePay } from '../../services/employeePay.service';
 
 const HR_COLOR = '#2196F3';
 
@@ -243,6 +246,9 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
 
   // Form actions
   const { createEmployee, updateEmployee, loading: actionLoading, error: actionError } = useEmployeeActions('system');
+  const { user: authUser } = useAuth();
+  // Pay lives off the readable employee record (services/employeePay.ts).
+  const [loadedPay, setLoadedPay] = useState<EmployeePay | null>(null);
 
   // Get all employees for "Reports To" dropdown
   // The whole roster: a paged list dropped managers past the first page.
@@ -287,17 +293,22 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
       if (employee.photoUrl) {
         setPhotoPreview(employee.photoUrl);
       }
-      // Load salary data from customFields
-      if (employee.customFields) {
+      // Pay is read from its own record (legacy customFields until the copy has run).
+      let cancelled = false;
+      getEmployeePayRecord(employee.id).then((record) => {
+        if (cancelled) return;
+        const pay = payOf(record, employee);
+        setLoadedPay(pay);
         setSalaryData({
-          basicSalary: String(employee.customFields.basicSalary || ''),
-          housingAllowance: String(employee.customFields.housingAllowance || ''),
-          transportAllowance: String(employee.customFields.transportAllowance || ''),
-          lunchAllowance: String(employee.customFields.lunchAllowance || ''),
-          otherAllowances: String(employee.customFields.otherAllowances || ''),
-          currency: employee.customFields.currency || FUNCTIONAL_CURRENCY,
+          basicSalary: pay.basicSalary ? String(pay.basicSalary) : '',
+          housingAllowance: pay.housingAllowance ? String(pay.housingAllowance) : '',
+          transportAllowance: pay.transportAllowance ? String(pay.transportAllowance) : '',
+          lunchAllowance: pay.lunchAllowance ? String(pay.lunchAllowance) : '',
+          otherAllowances: pay.otherAllowances ? String(pay.otherAllowances) : '',
+          currency: pay.currency || FUNCTIONAL_CURRENCY,
         });
-      }
+      });
+      return () => { cancelled = true; };
     }
   }, [mode, employee]);
 
@@ -447,22 +458,18 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
           personalEmail: formData.personalEmail || undefined,
           maritalStatus: formData.maritalStatus || undefined,
           photoUrl: formData.photoUrl || undefined,
-          // Include salary data in customFields for payroll
-          customFields: {
-            basicSalary,
-            housingAllowance,
-            transportAllowance,
-            lunchAllowance,
-            otherAllowances,
-            grossSalary: basicSalary + housingAllowance + transportAllowance + lunchAllowance + otherAllowances,
-            currency: FUNCTIONAL_CURRENCY,
-          },
         };
         
         // Remove undefined values before sending to Firestore
         const cleanedInput = JSON.parse(JSON.stringify(completeInput));
         
-        await createEmployee(cleanedInput);
+        const created = await createEmployee(cleanedInput);
+        // Pay goes to its own record, never onto the employee everyone can read.
+        await saveEmployeePay(
+          created.id,
+          { basicSalary, housingAllowance, transportAllowance, lunchAllowance, otherAllowances, currency: FUNCTIONAL_CURRENCY },
+          authUser?.uid ?? 'system',
+        );
         navigate('/hr/employees'); // Navigate to employee list (detail page doesn't exist yet)
       } else if (employeeId) {
         // Parse salary data for update
@@ -477,18 +484,18 @@ export const EmployeeForm: React.FC<EmployeeFormProps> = ({ mode }) => {
           setSubmitError(joiningProblem);
           return;
         }
+        // Pay first, to its own record; then the employee, with any legacy
+        // pay keys stripped so nothing is lost if the second write fails.
+        await saveEmployeePay(
+          employeeId,
+          { basicSalary, housingAllowance, transportAllowance, lunchAllowance, otherAllowances, currency: FUNCTIONAL_CURRENCY },
+          authUser?.uid ?? 'system',
+          loadedPay,
+        );
         const updateData = {
           ...formData,
           overtimeEligible,
-          customFields: {
-            basicSalary,
-            housingAllowance,
-            transportAllowance,
-            lunchAllowance,
-            otherAllowances,
-            grossSalary: basicSalary + housingAllowance + transportAllowance + lunchAllowance + otherAllowances,
-            currency: FUNCTIONAL_CURRENCY,
-          },
+          customFields: withoutPay(employee?.customFields),
         };
         await updateEmployee(employeeId, updateData as any);
         navigate('/hr/employees'); // Navigate to employee list

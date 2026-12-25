@@ -37,6 +37,7 @@ import { Checkbox } from '@/core/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/core/components/ui/alert';
 
 import type { Employee } from '../../types/employee.types';
+import { useEmployeePay } from '../../hooks/useEmployeePay';
 import { getScheduledWorkingDaysInMonth } from '../../utils/work-schedule.utils';
 import {
   computeLeaveEncashment,
@@ -106,7 +107,9 @@ export function FinalSettlementDialog({
     settlementMonth.getMonth() + 1
   );
 
-  const basicSalary = Number(employee.customFields?.basicSalary) || 0;
+  // Pay is read from its own record (services/employeePay.ts).
+  const pay = useEmployeePay(employee);
+  const basicSalary = pay?.basicSalary ?? 0;
 
   const preview = useMemo(() => {
     const trimmed = daysInput.trim();

@@ -23,6 +23,7 @@ const { assertStaffCaller } = require('../auth/staffGate');
 const { assertParentOrgPrincipal } = require('../assignment/lib/auth');
 const { appendDomainEvent } = require('../platform/outbox');
 const plan = require('./lib/employeeLifecyclePlan');
+const { EMPLOYEE_PAY_COLLECTION } = require('./lib/employeePay');
 
 if (!admin.apps.length) admin.initializeApp();
 
@@ -76,7 +77,11 @@ async function runEmployeeLifecycleAction({
       const snap = await tx.get(ref);
       if (!snap.exists || snap.data().isDeleted === true) throw new plan.LifecycleRefusal('not_found', 'That employee was not found.');
       const employee = { ...snap.data(), id: employeeId };
-      const result = planner(employee, input, { now: at, performedBy: actor.uid });
+      // Pay is kept off the readable employee record (lib/employeePay.js).
+      const payRef = db.collection(EMPLOYEE_PAY_COLLECTION).doc(employeeId);
+      const paySnap = await tx.get(payRef);
+      const payRecord = paySnap.exists ? paySnap.data() : null;
+      const result = planner(employee, input, { now: at, performedBy: actor.uid, payRecord });
 
       // A manager's count moves with the report. All reads before any write.
       const managers = [];
@@ -93,6 +98,9 @@ async function runEmployeeLifecycleAction({
         updatedBy: actor.uid,
         updatedAt: at,
       });
+      if (result.pay) {
+        tx.set(payRef, { ...result.pay, employeeId, updatedBy: actor.uid, updatedAt: at }, { merge: true });
+      }
       for (const manager of managers) {
         tx.update(manager.ref, { 'position.directReports': fieldValue.increment(manager.delta) });
       }
