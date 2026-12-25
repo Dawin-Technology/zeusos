@@ -30,6 +30,7 @@
 'use strict';
 
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { loadCurrentRoleAssignments } = require('../hr-central/lib/roleAssignments');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { ALLOWED_ORIGINS } = require('../config/cors');
 const { assertParentOrgPrincipal } = require('../assignment/lib/auth');
@@ -98,20 +99,16 @@ function toDate(v) {
 }
 
 /**
- * The uids who currently hold a role profile: active `role_assignments`
- * for it → `employees/{employeeId}.userId`. Used when a signature pins a
+ * The uids who currently hold a role profile: current `role_assignment`
+ * docs for it (hr-central/lib/roleAssignments.js) → `employees/{employeeId}.userId`. Used when a signature pins a
  * role profile (e.g. "Zeus Group CFO") rather than a role tier.
  */
 async function resolvePinnedUids({ db, roleProfileId }) {
   if (!roleProfileId) return [];
-  const snap = await db
-    .collection('role_assignments')
-    .where('roleProfileId', '==', roleProfileId)
-    .where('status', '==', 'active')
-    .get();
+  const assignments = await loadCurrentRoleAssignments(db, { roleProfileId });
   const uids = [];
-  for (const d of snap.docs) {
-    const employeeId = d.data().employeeId;
+  for (const a of assignments) {
+    const employeeId = a.employeeId;
     if (!employeeId) continue;
     const emp = await db.doc(`employees/${employeeId}`).get();
     const uid = emp.exists && emp.data().userId;

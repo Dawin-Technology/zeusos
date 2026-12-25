@@ -238,7 +238,7 @@ test('a role-profile holder may sign a level pinned to that profile, whatever th
   const { db, FieldValue } = freshDb();
   const config = structuredClone(DEFAULT_APPROVAL_ROUTING);
   config.modules.supplier_spend.bands[0].signatures = [{ level: 1, label: 'Zeus Group CFO', approverRole: 'owner', roleProfileId: 'ROLE-zeus-group-cfo' }];
-  db._seed('role_assignments/ra_1', { roleProfileId: 'ROLE-zeus-group-cfo', employeeId: 'emp_cfo', status: 'active' });
+  db._seed('role_assignment/ra_1', { roleProfileId: 'ROLE-zeus-group-cfo', employeeId: 'emp_cfo', status: 'active' });
   db._seed('employees/emp_cfo', { id: 'emp_cfo', userId: 'u_member' });
   seedInvoice(db, 'inv_pin');
 

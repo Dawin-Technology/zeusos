@@ -96,12 +96,12 @@ test('audiences resolve to people: a role includes the tiers above it; the paren
   assert.deepEqual(await resolveAudience(db, { kind: 'dragon' }), { uids: [], fellBack: false });
 });
 
-test('a role profile resolves through active role_assignments', async () => {
+test('a role profile resolves through current role_assignment docs', async () => {
   const { db } = makeFirestore();
   seedPeople(db);
   db._seed('employees/emp-amina', { firstName: 'Amina', lastName: 'O', email: 'lead@zeus.co.ke', employmentStatus: 'active', systemAccess: { userId: 'u-lead' } });
-  db._seed('role_assignments/ra1', { status: 'active', roleProfileId: 'rp-ecd', employeeId: 'emp-amina' });
-  db._seed('role_assignments/ra2', { status: 'ended', roleProfileId: 'rp-ecd', employeeId: 'emp-x' });
+  db._seed('role_assignment/ra1', { status: 'active', roleProfileId: 'rp-ecd', employeeId: 'emp-amina' });
+  db._seed('role_assignment/ra2', { status: 'ended', roleProfileId: 'rp-ecd', employeeId: 'emp-x' });
   assert.deepEqual((await resolveAudience(db, { kind: 'role_profile', roleProfileId: 'rp-ecd' })).uids, ['u-lead']);
   assert.equal((await resolveAudience(db, { kind: 'role_profile', roleProfileId: 'rp-none' })).fellBack, true);
 });
