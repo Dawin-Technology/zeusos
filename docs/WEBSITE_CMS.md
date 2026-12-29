@@ -10,7 +10,7 @@ Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It mana
 |---|---|---|
 | `template` | one page's layout: `page--<pageKey>`, `data.sections[]` | Website → Pages |
 | `company` | a brand (or the group) | Website → Content |
-| `project` | a piece of work / case study | Website → Content |
+| `project` | a piece of work / case study. `challenge`, `idea` and `work` are optional and tell its story on the project's own page; a blank line starts a new paragraph | Website → Content |
 | `package` | a priced package: the only source of prices on the site | Website → Content |
 | `figure` | a number, with its source and as-of date | Website → Content |
 | `download` | a file to offer | Website → Content |
