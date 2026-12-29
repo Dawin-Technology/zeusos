@@ -15,10 +15,12 @@ const crypto = require('node:crypto');
  * public domain. Change them here when the domain is settled.
  */
 const WEBSITE_ORIGINS = Object.freeze([
-  'https://zeus-group-website.web.app',
-  'https://zeus-group-website.firebaseapp.com',
+  'https://zeusgroup-web.web.app',
+  'https://zeusgroup-web.firebaseapp.com',
   'https://zeusgroup.co.ug',
   'https://www.zeusgroup.co.ug',
+  'https://zeusgroup.org',
+  'https://www.zeusgroup.org',
 ]);
 const SETTINGS_PATH = 'systemSettings/websiteForms';
 const ENQUIRIES_COLLECTION = 'website_enquiries';
@@ -38,6 +40,12 @@ const COMPANIES = Object.freeze({
   'odd-gorilla': { subsidiaryId: 'odd-gorilla', tag: 'Odd Gorilla' },
   'house-of-zeus': { subsidiaryId: 'house-of-zeus', tag: 'House of Zeus' },
 });
+
+/** The countries the form offers, to the code a lead is tagged with. */
+const COUNTRY_CODES = Object.freeze({ Uganda: 'UG', Kenya: 'KE', Tanzania: 'TZ', Rwanda: 'RW' });
+const CURRENCIES = Object.freeze(['USD', 'UGX', 'KES']);
+const ENQUIRY_ID = /^[A-Za-z0-9.-]{8,64}$/;
+const CONTENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 /** A value that lands in an email subject stays on one line. */
@@ -60,6 +68,70 @@ function planRateLimit({ form, stored, nowMs }) {
   };
 }
 
+/**
+ * The two-step form's answers beyond a name and a message. It is known by its
+ * `enquiryId`, which the page makes once and repeats on every retry; a form
+ * without one is the older, shorter kind and has no brief.
+ */
+function parseBrief(fields) {
+  const enquiryId = clean(fields.enquiryId, 100);
+  if (!ENQUIRY_ID.test(enquiryId)) return null;
+  const text = (key, max) => oneLine(clean(fields[key], max)) || null;
+  const noticeVersion = text('noticeVersion', 40);
+  const packageId = clean(fields.packageId, 100);
+  return {
+    enquiryId,
+    page: text('page', 60),
+    services: clean(fields.services, 400).split('\n').map((s) => s.trim().slice(0, 40)).filter(Boolean).slice(0, 8),
+    country: text('country', 40),
+    budget: text('budget', 40),
+    package: CONTENT_ID.test(packageId) ? {
+      id: packageId,
+      currency: CURRENCIES.includes(fields.packageCurrency) ? fields.packageCurrency : 'USD',
+      // What the visitor's page said. Only the browser vouches for it: see confirmPackage.
+      shown: { name: text('packageName', 100), price: text('packagePrice', 60), version: text('packageVersion', 20) },
+    } : null,
+    replyConsent: { given: fields.replyConsent === 'yes', noticeVersion },
+    marketingConsent: { given: fields.marketingConsent === 'yes', noticeVersion },
+  };
+}
+
+const PRICE_FIELDS = Object.freeze({ USD: 'priceUsd', UGX: 'priceUgx', KES: 'priceKes' });
+
+/**
+ * The chosen package against what is published now (`head` is its website_content
+ * document, or undefined). `matches` is false when the page the visitor read was
+ * out of date or altered, so nobody quotes from the browser's figure unchecked.
+ */
+function confirmPackage(chosen, head) {
+  const live = head && head.type === 'package' && head.published;
+  if (!live) return { ...chosen, published: null, matches: false };
+  const price = String(live.data[PRICE_FIELDS[chosen.currency]] || '');
+  const digits = (v) => String(v || '').replace(/\D/g, '');
+  return {
+    ...chosen,
+    published: { name: live.title, versionNumber: live.versionNumber, price: price || null, unit: live.data.unit || null },
+    matches: Boolean(price) && chosen.shown.version === String(live.versionNumber) && digits(chosen.shown.price) === digits(price),
+  };
+}
+
+/** The brief as lines a person reads, on the lead and in its history. */
+function describeEnquiry(enquiry) {
+  const { brief } = enquiry;
+  if (!brief) return enquiry.message;
+  const p = brief.package;
+  const lines = [
+    brief.services.length && `Needs: ${brief.services.join(', ')}`,
+    brief.country && `Country: ${brief.country}`,
+    brief.budget && `Budget: ${brief.budget}`,
+    p && `Package: ${p.published ? p.published.name : p.shown.name || p.id}, shown to them as ${p.shown.price || 'no price'}`,
+    p && p.matches === false && 'Check the package price before quoting: it does not match the one published now.',
+    !enquiry.email && 'Gave a phone number only.',
+    brief.marketingConsent.given && 'Agreed to marketing emails.',
+  ].filter(Boolean);
+  return [enquiry.message, lines.join('\n')].filter(Boolean).join('\n\n');
+}
+
 /** Why a form's fields cannot be accepted, or the cleaned enquiry. A bot's honeypot is not an error to it. */
 function parseEnquiry(fields) {
   if (clean(fields.website, 500)) return { ignored: true };
@@ -67,22 +139,31 @@ function parseEnquiry(fields) {
   const email = clean(fields.email, 254).toLowerCase();
   const company = COMPANIES[clean(fields.company, 30)] ? clean(fields.company, 30) : null;
   if (!name) return { error: 'name is required' };
-  if (!EMAIL.test(email)) return { error: 'a full email address is required' };
+  const phone = oneLine(clean(fields.phone, 40));
+  if (email ? !EMAIL.test(email) : phone.replace(/\D/g, '').length < 9) {
+    return { error: 'a full email address or phone number is required' };
+  }
   if (!company) return { error: 'choose a brand' };
+  const brief = parseBrief(fields);
+  if (brief && !brief.replyConsent.given) return { error: 'consent to reply is required' };
   return {
     enquiry: {
       name,
       email,
       company,
       organisation: oneLine(clean(fields.organisation, 200)),
-      phone: oneLine(clean(fields.phone, 40)),
+      phone,
       message: clean(fields.message, 5000),
+      ...(brief ? { brief } : {}),
     },
   };
 }
 
 /** The same message from the same person on the same day is one enquiry, however often it is sent. */
 function enquiryKey(enquiry, nowMs) {
+  // The page's own id makes a retry one enquiry on any day. The answers count too, so
+  // sending again after changing them is never mistaken for a repeat and lost.
+  if (enquiry.brief) return sha(JSON.stringify(enquiry)).slice(0, 32);
   const day = new Date(nowMs + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
   return sha([enquiry.email, enquiry.company, enquiry.message, day].join('\n')).slice(0, 32);
 }
@@ -101,18 +182,21 @@ const leadIdFor = (key) => `lead_web_${key}`;
  */
 function planEnquiryLead(enquiry, { key, owner, now }) {
   const { subsidiaryId, tag } = COMPANIES[enquiry.company];
+  const { brief } = enquiry;
+  const country = brief && COUNTRY_CODES[brief.country];
   return {
     name: enquiry.organisation || enquiry.name,
     contactName: enquiry.name,
-    contactEmail: enquiry.email,
+    ...(enquiry.email ? { contactEmail: enquiry.email } : {}),
     ...(enquiry.phone ? { contactPhone: enquiry.phone } : {}),
     source: 'INBOUND',
     stage: 'PROSPECT',
-    currency: 'UGX',
+    currency: (brief && brief.package && brief.package.currency) || 'UGX',
     orgId: PARENT_ORG_ID,
     ...(owner ? { ownerUserId: owner.uid } : {}),
-    notes: enquiry.message,
-    tags: ['website-enquiry', `brand:${subsidiaryId}`],
+    notes: describeEnquiry(enquiry),
+    tags: ['website-enquiry', `brand:${subsidiaryId}`, ...(country ? [`country:${country}`] : []), ...(brief && brief.package ? ['package'] : [])],
+    ...(brief ? { website: brief } : {}),
     interestedBrandId: subsidiaryId,
     enquiryId: key,
     nextActionLabel: `Reply to the website enquiry for ${tag}`,
@@ -129,7 +213,7 @@ function planEnquiryActivity(enquiry, { leadId, now }) {
     leadId,
     kind: 'NOTE',
     summary: `Website enquiry for ${tag}`,
-    detail: enquiry.message || '(No message.)',
+    detail: describeEnquiry(enquiry) || '(No message.)',
     performedBy: 'group-website-form',
     performedAt: now,
     createdAt: now,
@@ -141,7 +225,7 @@ function enquiryNotice(enquiry, { leadId }) {
   return {
     type: 'website_enquiry',
     title: `Website enquiry from ${enquiry.name}`,
-    message: `${tag}: ${enquiry.message.slice(0, 200) || '(No message.)'}`,
+    message: `${tag}: ${describeEnquiry(enquiry).slice(0, 200) || '(No message.)'}`,
     module: 'crm',
     actionUrl: `/crm/${leadId}`,
     priority: 'high',
@@ -160,6 +244,8 @@ module.exports = {
   SETTINGS_PATH,
   WEBSITE_ORIGINS,
   clean,
+  confirmPackage,
+  describeEnquiry,
   enquiryNotice,
   leadIdFor,
   enquiryKey,

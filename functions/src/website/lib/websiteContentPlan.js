@@ -11,7 +11,7 @@
 
 const SECTIONS = require('./websiteSections.json');
 
-const CONTENT_TYPES = Object.freeze(['template', 'company', 'project', 'figure', 'person', 'role', 'download', 'settings']);
+const CONTENT_TYPES = Object.freeze(['template', 'company', 'project', 'package', 'figure', 'person', 'role', 'download', 'settings']);
 
 /** The group and its five brands, spelled as src/core/settings/types.ts spells them. */
 const COMPANY_IDS = Object.freeze(['zeus-group', 'zeus-the-agency', 'zeus-digital', 'labyrinth', 'odd-gorilla', 'house-of-zeus']);
@@ -21,6 +21,8 @@ const REQUIRED_FIELDS = Object.freeze({
   template: ['pageKey'],
   company: ['headline', 'intro'],
   project: ['meta'],
+  // A price is public, so it must say which costing it rests on. costingRef stays in ZeusOS.
+  package: ['family', 'summary', 'priceUsd', 'unit', 'costingRef'],
   // A figure is typed, not live, so it must say where the number came from.
   figure: ['value', 'label', 'source', 'asOf'],
   // A named person is published only with their consent on record.
@@ -30,6 +32,7 @@ const REQUIRED_FIELDS = Object.freeze({
   settings: ['key'],
 });
 
+const PRICE = /^[1-9]\d{0,11}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 class WebsiteContentRefusal extends Error {
@@ -129,6 +132,12 @@ function contentProblems(type, title, data) {
     if (!isText(fields[field])) problems.push(`${field} is required.`);
   }
   if (type === 'template') problems.push(...templateProblems(fields));
+  if (type === 'package') {
+    for (const key of ['priceUsd', 'priceUgx', 'priceKes']) {
+      if (isText(fields[key]) && !PRICE.test(fields[key].trim())) problems.push(`${key} must be a whole number with no commas or currency, for example 450.`);
+    }
+    if (!Array.isArray(fields.items) || !fields.items.some(isText)) problems.push('List at least one thing the package includes.');
+  }
   if (type === 'role' && fields.closes != null && !ISO_DATE.test(String(fields.closes))) {
     problems.push('closes must be a date (YYYY-MM-DD), or empty when no date is set.');
   }

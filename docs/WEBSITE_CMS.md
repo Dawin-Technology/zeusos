@@ -1,6 +1,6 @@
 # Website CMS — content for the public Zeus Group website (DawinOS port)
 
-Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It manages what the public Zeus Group website says: its pages, the brands, work, figures, people, open roles, downloads and site details. The CMS ships first; **the website itself (its repository, its build and its Hosting site) does not exist yet** and is the follow-up. Until it does, content can be written, approved and published inside ZeusOS, and "Publish now" records that no build started.
+Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It manages what the public Zeus Group website says: its pages, the brands, work, figures, people, open roles, downloads and site details. The CMS ships first; **the website is not published yet**: its Hosting site `zeusgroup-web` exists and is empty, and the Cloud Build triggers are not set up. Until they are, content can be written, approved and published inside ZeusOS, and "Publish now" records that no build started.
 
 ## The model
 
@@ -11,11 +11,14 @@ Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It mana
 | `template` | one page's layout: `page--<pageKey>`, `data.sections[]` | Website → Pages |
 | `company` | a brand (or the group) | Website → Content |
 | `project` | a piece of work / case study | Website → Content |
+| `package` | a priced package: the only source of prices on the site | Website → Content |
 | `figure` | a number, with its source and as-of date | Website → Content |
 | `download` | a file to offer | Website → Content |
 | `settings` | a site detail (address, phone, social link) | Website → Settings |
 | `person` | a staff profile | **HR**: the employee's Website profile card |
 | `role` | a job advert | **HR**: a position posted on the website |
+
+**Packages.** The public price is typed per currency as a whole number, and `costingRef` must say which costing it rests on. `costingRef` is staff-only: the site's build picks public fields by name, so it is never copied. A second person always approves a package; the named-approver exception does not apply. Nothing here checks the price against a rate card or a minimum margin yet: the approver does.
 
 Pages: `home`, `about`, `approach`, the five brand pages, `work`, `careers`, `contact`, `privacy`, `terms`, and `global` (header band, footer). Which section types a page may carry, their fields, and which are locked in place is one JSON registry, byte-identical on both sides and lockstep-tested: `functions/src/website/lib/websiteSections.json` ↔ `src/modules/website/constants/websiteSections.json`.
 
@@ -46,6 +49,7 @@ One-time setup, once the website repository exists: `WEBSITE_REPO_OWNER=… WEBS
 Two HTTPS functions the website posts to. Both check the origin against `WEBSITE_ORIGINS` (`lib/websiteFormPlan.js`), carry a honeypot, and are rate-limited per address (`website_form_rate_limits`; 10 enquiries / 5 applications an hour).
 
 - **`websiteEnquiry`** — stores `website_enquiries/{key}` (the key dedupes a double submit), creates a CRM lead `crm_leads/lead_web_<key>` (source `INBOUND`, stage `PROSPECT`, `interestedBrandId` from the form) with the message as its first activity, and sends a bell notice to the triage owner named in Website → Settings, or to parent-org staff when nobody is named.
+  The two-step form also sends `enquiryId` (made once per page, repeated on every retry), services, country, budget, the chosen package and both consents. They are kept as `brief` on the enquiry and `website` on the lead, and written out in the lead's notes. With an `enquiryId`, consent to reply is required and the dedupe key covers the whole answer, so a retry is one lead and a changed answer is a new one. An email **or** a phone number is enough. The package is compared with the one published now: `package.matches: false` means the visitor saw a different price, and the notes say to check before quoting. Leads are tagged `country:<UG|KE|TZ|RW>`; routing by country is not built, so every enquiry goes to the triage owner.
 - **`websiteApplication`** — takes the careers form and a CV (≤ 5 MB; PDF, Word or an image, checked by content, not by extension), stores the CV at `job-applications/{id}/cv.<ext>` (closed to every client) and the row in `job_applications` with reference `ZG-0001…`, links it to its position, and notifies parent-org staff. `getJobApplicationCvUrl` hands a 5-minute signed link. `scheduledJobApplicationRetention` deletes each application and its CV on its `deleteAfterMs` (3 / 6 / 12 / 24 months, default 6 — the careers form states it).
 
 No email is sent: ZeusOS has no email outbox yet (port stream N). Notices go to the bell.
@@ -72,16 +76,17 @@ The in-app visual preview (a CSS twin of the Dawin site — the Zeus site has no
 
 These were chosen without a Zeus website to read them from; each is one constant:
 
-- Form origins — `WEBSITE_ORIGINS` in `functions/src/website/lib/websiteFormPlan.js`: `zeus-group-website.web.app` / `.firebaseapp.com`, `zeusgroup.co.ug`, `www.zeusgroup.co.ug`.
-- Hosting site `zeus-group-website` — `HOSTING_SITE` in `websitePublish.js` and `SITE` in the setup script.
+- Form origins — `WEBSITE_ORIGINS` in `functions/src/website/lib/websiteFormPlan.js`: `zeusgroup-web.web.app` / `.firebaseapp.com`, `zeusgroup.co.ug`, `www.zeusgroup.co.ug`, `zeusgroup.org`, `www.zeusgroup.org`. The approved architecture uses `zeusgroup.org`; drop the others if they are not the group's.
+- Labyrinth is shown on the site as Zeus Studio: `BRANDS` in the website's `scripts/content.mjs` and `src/lib/intake.js`.
+- Hosting site `zeusgroup-web` — `HOSTING_SITE` in `websitePublish.js` and `SITE` in the setup script.
 - Trigger names `zeus-website-publish` / `zeus-website-preview` — `lib/websitePublishPlan.js` and the setup script.
 - Page list and section types — the registry JSON (both copies). `approach` ("Our approach") stands where DawinOS had its own philosophy page; `work` is new.
 - Application reference prefix `ZG-` — `lib/websiteApplicationPlan.js`.
 
 ## Follow-ups
 
-1. The website repository: a static build that reads `website_content`, with `cloudbuild.yaml` and `cloudbuild.preview.yaml`, and the two forms posting to `websiteEnquiry` / `websiteApplication`.
-2. Run `scripts/website-publish/setup.sh`; create the Hosting site.
+1. Land the website in its GitHub repository, with its `cloudbuild.yaml` and `cloudbuild.preview.yaml`. The build reads published `package`, `project` and `person` items, and its form posts to `websiteEnquiry`. Still to connect: page layouts, brands, figures, roles, downloads and settings, and a careers form posting to `websiteApplication`.
+2. Run `scripts/website-publish/setup.sh`.
 3. Seed the page templates (each page opens in the editor with its locked sections when it has none, so this is a convenience).
 4. A media picker over the Asset Library for image fields and portraits.
 5. Email to the applicant and the triage owner once stream N lands.

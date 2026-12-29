@@ -78,3 +78,25 @@ test('the same message sent twice is one enquiry, one lead, one notice', async (
   assert.equal(notify.calls.length, 1);
   assert.equal([...db.docs.keys()].filter((k) => /^crm_leads\/[^/]+$/.test(k)).length, 1);
 });
+
+const brief = {
+  enquiryId: 'abcdef12-0000', page: 'digital', services: ['A package'], country: 'Uganda', budget: null,
+  package: { id: 'growth', currency: 'USD', shown: { name: 'Growth', price: '$450', version: '1' } },
+  replyConsent: { given: true, noticeVersion: 'v1' }, marketingConsent: { given: false, noticeVersion: 'v1' },
+};
+
+test('a chosen package is checked against what is published, and costing never reaches the lead', async () => {
+  const db = stubDb({ 'website_content/growth': { type: 'package', published: { title: 'Growth', versionNumber: 1, data: { priceUsd: '450', unit: 'a month', costingRef: 'Rate card 4' } } } });
+  const out = await handleEnquiry(db, { ...enquiry, brief }, { now, notify: recorder() });
+  const lead = db.docs.get(`crm_leads/${out.leadId}`);
+  assert.equal(lead.website.package.matches, true);
+  assert.doesNotMatch(JSON.stringify([...db.docs].filter(([k]) => !k.startsWith('website_content'))), /Rate card/);
+});
+
+test('an unreadable package does not lose the enquiry', async () => {
+  const db = stubDb();
+  const { collection } = db;
+  db.collection = (name) => (name === 'website_content' ? { doc: () => ({ get: async () => { throw new Error('down'); } }) } : collection(name));
+  const out = await handleEnquiry(db, { ...enquiry, brief }, { now, notify: recorder() });
+  assert.equal(db.docs.get(`crm_leads/${out.leadId}`).website.package.matches, false);
+});

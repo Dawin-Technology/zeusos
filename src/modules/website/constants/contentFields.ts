@@ -4,7 +4,7 @@
  * decides; website-content-lockstep.test.ts fails when they differ.
  */
 
-export type WebsiteContentType = 'template' | 'company' | 'project' | 'figure' | 'person' | 'role' | 'download' | 'settings';
+export type WebsiteContentType = 'template' | 'company' | 'project' | 'package' | 'figure' | 'person' | 'role' | 'download' | 'settings';
 
 export type FieldDef =
   | { key: string; label: string; kind: 'text' | 'textarea' | 'date' | 'lines' | 'image'; required?: boolean; help?: string }
@@ -15,6 +15,7 @@ export const CONTENT_TYPE_LABELS: Record<WebsiteContentType, string> = {
   template: 'Page layout',
   company: 'Brand',
   project: 'Work',
+  package: 'Package',
   figure: 'Figure',
   person: 'Person',
   role: 'Job role',
@@ -51,7 +52,27 @@ export const CONTENT_FIELDS: Record<WebsiteContentType, FieldDef[]> = {
   project: [
     { key: 'meta', label: 'Short description', kind: 'text', required: true, help: 'One line under the title, for example "Brand campaign · Kampala".' },
     { key: 'summary', label: 'Summary', kind: 'textarea' },
-    { key: 'image', label: 'Image', kind: 'image' },
+    { key: 'image', label: 'Image', kind: 'image', help: 'Work without an image is left off the site.' },
+    { key: 'country', label: 'Country', kind: 'text', help: 'Uganda, Kenya, Tanzania or Rwanda.' },
+    { key: 'services', label: 'Services', kind: 'lines', help: 'One per line: Creative and strategy, Digital, Media, PR and influence, Production and events.' },
+    { key: 'sector', label: 'Sector', kind: 'text', help: 'FMCG and food, Financial services, Health and non-profit, Automotive and industry, or Hospitality.' },
+    { key: 'goal', label: 'Goal', kind: 'text', help: 'Launch, Awareness, Sales or Reputation.' },
+    { key: 'award', label: 'Award', kind: 'text' },
+    { key: 'result', label: 'Headline result', kind: 'text', help: 'Only a result the client has agreed to share.' },
+    { key: 'background', label: 'Card colour', kind: 'text', help: 'A colour code such as #062b33.' },
+    { key: 'textColour', label: 'Card text colour', kind: 'text', help: 'A colour code that reads clearly on the card colour.' },
+    { key: 'order', label: 'Order on the page', kind: 'text', help: 'A number. Lower comes first.' },
+  ],
+  package: [
+    { key: 'family', label: 'Type of package', kind: 'text', required: true, help: 'The group it is listed under, for example "Marketing" or "Design and video".' },
+    { key: 'summary', label: 'Who it is for', kind: 'textarea', required: true, help: 'One line under the name.' },
+    { key: 'items', label: 'What is included', kind: 'lines', help: 'One per line. At least one is needed.' },
+    { key: 'priceUsd', label: 'Price in US dollars', kind: 'text', required: true, help: 'A whole number with no commas, for example 450.' },
+    { key: 'priceUgx', label: 'Price in Uganda shillings', kind: 'text', help: 'The site offers a currency only when every published package has a price in it.' },
+    { key: 'priceKes', label: 'Price in Kenya shillings', kind: 'text' },
+    { key: 'unit', label: 'Billed', kind: 'text', required: true, help: 'Shown after the price, for example "a month".' },
+    { key: 'costingRef', label: 'Costing this price rests on', kind: 'text', required: true, help: 'The rate card and version, or the costing sheet. Kept in ZeusOS and never shown on the site.' },
+    { key: 'highlight', label: 'Highlight', kind: 'text', help: 'Write "yes" to make this the featured package.' },
     { key: 'order', label: 'Order on the page', kind: 'text', help: 'A number. Lower comes first.' },
   ],
   figure: [
