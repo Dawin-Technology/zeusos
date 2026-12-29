@@ -29,7 +29,7 @@ const REGION = 'europe-west1';
 const CALL_OPTIONS = { region: REGION, cors: ALLOWED_ORIGINS, memory: '256MiB' };
 const statusRef = () => admin.firestore().collection('website_publish').doc('status');
 const previewRef = () => admin.firestore().collection('website_publish').doc('preview');
-const HOSTING_SITE = 'zeus-group-website';
+const HOSTING_SITE = 'zeusgroup-web';
 
 let auth = null;
 async function accessToken() {

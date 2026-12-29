@@ -265,3 +265,18 @@ test('a person who comes from a staff profile is changed in HR, not here', () =>
   const args = { head: { type: 'person', source: { employeeId: 'e1' } }, version: null, input: { title: 'T', data: {} }, contentId: 'person--e1', versionId: 'v', isNewVersion: true, actor: { uid: 'a' }, at: 1 };
   assert.throws(() => plan.planSaveDraft(args), /Change it in HR/);
 });
+
+test('a package needs a costing reference, whole-number prices and something included', () => {
+  const pack = { family: 'Marketing', summary: 'For growing firms.', priceUsd: '450', priceKes: '58500', unit: 'a month', costingRef: 'Rate card 4', items: ['Two platforms'] };
+  assert.deepStrictEqual(contentProblems('package', 'Growth', pack), []);
+  assert.deepStrictEqual(contentProblems('package', 'Growth', { ...pack, costingRef: '' }), ['costingRef is required.']);
+  assert.strictEqual(contentProblems('package', 'Growth', { ...pack, priceKes: 'KES 58,500' }).length, 1);
+  assert.strictEqual(contentProblems('package', 'Growth', { ...pack, items: [] }).length, 1);
+});
+
+test('nobody approves a package price they worked on, not even the named approver', () => {
+  const data = { family: 'Marketing', summary: 'x', priceUsd: '450', unit: 'a month', costingRef: 'Rate card 4', items: ['x'] };
+  const args = { head: pending({ type: 'package' }), version: submitted({ data }), versionId: 'v1', at: AT };
+  assert.throws(() => planApprove({ ...args, actor: author, advertApproverUid: 'author' }), code('self_approval'));
+  assert.strictEqual(planApprove({ ...args, actor: approver }).headPatch.published.versionNumber, 1);
+});

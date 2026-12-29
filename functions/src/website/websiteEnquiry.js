@@ -43,8 +43,20 @@ async function createLead(db, enquiry, { key, owner, now }) {
   return leadId;
 }
 
-async function handleEnquiry(db, enquiry, { now = new Date(), notify = { notifyUser, notifyAudience } } = {}) {
-  const key = plan.enquiryKey(enquiry, now.getTime());
+/** The chosen package as published now. Not being able to look never loses the enquiry. */
+async function withPackage(db, enquiry) {
+  const chosen = enquiry.brief && enquiry.brief.package;
+  if (!chosen) return enquiry;
+  const head = await db.collection('website_content').doc(chosen.id).get().catch((err) => {
+    logger.warn('[websiteEnquiry] could not read the package', { package: chosen.id, error: err.message });
+    return null;
+  });
+  return { ...enquiry, brief: { ...enquiry.brief, package: plan.confirmPackage(chosen, head?.data()) } };
+}
+
+async function handleEnquiry(db, received, { now = new Date(), notify = { notifyUser, notifyAudience } } = {}) {
+  const key = plan.enquiryKey(received, now.getTime());
+  const enquiry = await withPackage(db, received);
   const stored = await storeEnquiry(db, enquiry, { key, now });
   if (stored.duplicate) return { key, duplicate: true };
 

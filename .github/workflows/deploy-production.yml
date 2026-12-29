@@ -47,6 +47,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Lockstep tests load modules from functions/, which need its own packages.
+      - name: Install functions dependencies
+        run: npm ci --prefix functions
+
       - name: Run linting
         run: npm run lint || true
 
