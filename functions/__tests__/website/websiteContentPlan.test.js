@@ -112,6 +112,17 @@ test('approve freezes the content on the head and numbers the version', () => {
   assert.strictEqual(out.supersededVersionId, null);
 });
 
+test('a project publishes with or without its story, paragraphs kept as written', () => {
+  const story = { challenge: 'First.\n\nSecond.', idea: 'One line.', work: 'Film.\n\nRadio.' };
+  for (const data of [{ meta: 'Launch' }, { meta: 'Launch', ...story }]) {
+    const saved = planSaveDraft({ input: { type: 'project', companyId: 'zeus-digital', title: 'Wave', data }, contentId: 'c1', versionId: 'v1', isNewVersion: true, actor: author, at: AT });
+    const project = { ...saved.headWrite, pendingVersionId: 'v1' };
+    planSubmit({ head: saved.headWrite, version: saved.versionWrite, versionId: 'v1', actor: author, at: AT });
+    const out = planApprove({ head: project, version: { ...saved.versionWrite, status: 'submitted', submittedBy: 'author' }, versionId: 'v1', actor: approver, at: AT });
+    assert.deepStrictEqual(out.headPatch.published.data, data);
+  }
+});
+
 test('approve supersedes the version it replaces', () => {
   const out = planApprove({ head: pending({ published: { versionId: 'v0' } }), version: submitted(), versionId: 'v1', actor: approver, at: AT });
   assert.strictEqual(out.supersededVersionId, 'v0');

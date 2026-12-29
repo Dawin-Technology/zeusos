@@ -24,6 +24,16 @@ describe('website content lockstep', () => {
     expect(required.sort()).toEqual([...plan.REQUIRED_FIELDS[type]].sort());
   });
 
+  it('offers the project story as optional long text', () => {
+    // The website build (zeusgroup-website, scripts/content.mjs) reads these exact keys.
+    for (const key of ['challenge', 'idea', 'work']) {
+      const field = CONTENT_FIELDS.project.find((f) => f.key === key);
+      expect(field?.kind).toBe('textarea');
+      expect(field?.required).toBeFalsy();
+    }
+    expect(missingRequiredFields('project', 'Wave', { meta: 'Launch' })).toEqual([]);
+  });
+
   it('predicts missing fields the way the server refuses them', () => {
     expect(missingRequiredFields('figure', '', {})).toHaveLength(5);
     expect(plan.contentProblems('figure', '', {})).toHaveLength(5);
