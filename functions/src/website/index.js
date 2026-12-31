@@ -10,6 +10,7 @@ module.exports = {
   ...require('./websiteContent'),
   ...require('./websitePublish'),
   websiteEnquiry: require('./websiteEnquiry').websiteEnquiry,
+  scheduledWebsiteEnquiryRetention: require('./websiteEnquiryRetention').scheduledWebsiteEnquiryRetention,
   ...require('./websiteApplication'),
   ...require('./websitePersonSync'),
 };

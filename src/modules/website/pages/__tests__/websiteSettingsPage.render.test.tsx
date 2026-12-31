@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import WebsiteSettingsPage from '../WebsiteSettingsPage';
+import { saveWebsiteFormSettings } from '../../services/websiteFormsService';
 
 let publishStatus: unknown = null;
 
@@ -37,6 +38,22 @@ describe('WebsiteSettingsPage', () => {
   it('names who takes website enquiries', () => {
     render(<MemoryRouter><WebsiteSettingsPage /></MemoryRouter>);
     expect(screen.getByText('Triage owner for website enquiries: u1')).toBeInTheDocument();
+  });
+
+  it('keeps enquiries until an admin picks a period and confirms it', () => {
+    render(<MemoryRouter><WebsiteSettingsPage /></MemoryRouter>);
+    const select = screen.getByLabelText('Delete website enquiries after');
+    expect(select).toHaveValue('');
+
+    fireEvent.change(select, { target: { value: '24' } });
+    expect(saveWebsiteFormSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(select).toHaveValue('');
+    expect(saveWebsiteFormSettings).not.toHaveBeenCalled();
+
+    fireEvent.change(select, { target: { value: '24' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete after 24 months' }));
+    expect(saveWebsiteFormSettings).toHaveBeenCalledWith({ enquiryRetentionMonths: 24 });
   });
 
   it('lists only site details and says who edits', () => {
