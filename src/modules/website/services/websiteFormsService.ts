@@ -11,6 +11,8 @@ export interface WebsiteFormSettings {
   triageOwner?: { uid: string; name: string } | null;
   /** How long an application and its CV are kept. The careers form states it. */
   applicationRetentionMonths?: number;
+  /** Months after the last contact that a website enquiry and its lead are deleted. Unset: never. */
+  enquiryRetentionMonths?: number | null;
   /** The one person who may approve a job's advert, a staff profile or a page layout they worked on. */
   advertApproverUid?: string | null;
   advertApproverName?: string | null;

@@ -14,6 +14,8 @@ export function WebsiteFormsPanel() {
   const [settings, setSettings] = useState<WebsiteFormSettings | null>(null);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  /** A period chosen but not confirmed: saving one deletes records for good. */
+  const [chosenMonths, setChosenMonths] = useState<number | null>(null);
 
   useResilientSubscription((health) => {
     let failed = false;
@@ -48,6 +50,16 @@ export function WebsiteFormsPanel() {
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not save.');
     }
+  };
+
+  const chooseEnquiryRetention = (value: string) => {
+    if (value) {
+      const months = Number(value);
+      setChosenMonths(months === settings?.enquiryRetentionMonths ? null : months);
+      return;
+    }
+    setChosenMonths(null);
+    if (settings?.enquiryRetentionMonths) void save({ enquiryRetentionMonths: null });
   };
 
   return (
@@ -86,6 +98,43 @@ export function WebsiteFormsPanel() {
           }}
         />
         <p className="mt-1 text-xs text-muted-foreground">This person may approve job adverts, staff profiles and page layouts, even ones they worked on. Everything else always needs a second person.</p>
+      </div>
+      <div className="text-sm">
+        <label>
+          <span className="font-medium">Delete website enquiries after</span>
+          <select
+            className="ml-2 rounded-md border bg-background px-2 py-1.5"
+            disabled={settings === null}
+            value={chosenMonths ?? settings?.enquiryRetentionMonths ?? ''}
+            onChange={(e) => chooseEnquiryRetention(e.target.value)}
+          >
+            <option value="">Never</option>
+            {[6, 12, 24, 36].map((m) => <option key={m} value={m}>{m} months without contact</option>)}
+          </select>
+        </label>
+        <p className="mt-1 text-muted-foreground">
+          Counted from the enquiry, or the last call, email or meeting logged on it. Notes do not count. An enquiry that moved past Prospect is a deal and is kept, even if it was lost. The period must match the website&apos;s privacy notice.
+        </p>
+        {chosenMonths !== null && (
+          <div className="mt-2 space-y-2 rounded-md border p-3" role="group" aria-label="Confirm deletion period">
+            <p>
+              Every night, website enquiries that never became a deal, with no contact for {chosenMonths} months, will be deleted for good with their history. This includes enquiries already received. If someone asked for marketing emails, their address is kept.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded-md bg-destructive px-3 py-1.5 font-medium text-destructive-foreground"
+                onClick={() => {
+                  void save({ enquiryRetentionMonths: chosenMonths });
+                  setChosenMonths(null);
+                }}
+              >
+                Delete after {chosenMonths} months
+              </button>
+              <button type="button" className="rounded-md border px-3 py-1.5" onClick={() => setChosenMonths(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
       </div>
       <label className="block text-sm">
         <span className="font-medium">Keep job applications and CVs for</span>
