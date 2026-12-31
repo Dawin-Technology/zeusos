@@ -1,6 +1,6 @@
 # Website CMS — content for the public Zeus Group website (DawinOS port)
 
-Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It manages what the public Zeus Group website says: its pages, the brands, work, figures, people, open roles, downloads and site details. The CMS ships first; **the website is not published yet**: its Hosting site `zeusgroup-web` exists and is empty, and the Cloud Build triggers are not set up. Until they are, content can be written, approved and published inside ZeusOS, and "Publish now" records that no build started.
+Ported 2026-12-10 from DawinOS's Website module and reshaped for ZeusOS. It manages what the public Zeus Group website says: its pages, the brands, work, figures, people, open roles, downloads and site details. The CMS ships first; **the website is not public yet**: its Hosting site `zeusgroup-web` exists and is empty. The Cloud Build triggers were set up on 31 December 2026, and publishing is switched off (see Publish pipeline).
 
 ## The model
 
@@ -39,6 +39,8 @@ Rules give parent-org staff read access and **no client any write**. Every chang
 Access is parent-org: `websiteEditor()` in `websiteAccess.js` is `assertStaffCaller` + `assertParentOrgPrincipal`; the routes sit behind `ParentOrgGuard`; the manifest entry is in the PARENT list only.
 
 ## Publish pipeline
+
+**Nothing goes public until an admin turns it on** in Website → Settings (`systemSettings/websiteLaunch.publicSite`, exactly `true`). While it is off, no build is started, whatever asked for it. The website's own live build reads the same switch and stops when it is off or missing, so a build started from Google Cloud or a Mac is held too. Previews are not affected. Turning it off stops updates; it does not take down a site that is already public.
 
 `onWebsiteContentPublishedChange` (a `published` copy changed), `publishWebsiteNow` (the button) and `scheduledWebsiteRebuild` (00:05 Africa/Kampala, so closing dates take effect) ask Cloud Build to run the `zeus-website-publish` trigger; one build at a time, a request during a build is queued once. `onWebsiteBuildEvent` (Pub/Sub `cloud-builds`) writes the outcome to `website_publish/status`, which Website → Settings shows. `previewWebsiteDraft` runs `zeus-website-preview` for one unapproved version onto a Hosting preview channel.
 
@@ -87,7 +89,7 @@ These were chosen without a Zeus website to read them from; each is one constant
 ## Follow-ups
 
 1. Land the website in its GitHub repository, with its `cloudbuild.yaml` and `cloudbuild.preview.yaml`. The build reads published `package`, `project` and `person` items, and its form posts to `websiteEnquiry`. Still to connect: page layouts, brands, figures, roles, downloads and settings, and a careers form posting to `websiteApplication`.
-2. Run `scripts/website-publish/setup.sh`.
+2. Done 31 December 2026: `scripts/website-publish/setup.sh`. The setup gave Google's Cloud Build agent `secretmanager.admin` on the whole project; narrow it to the GitHub connection's secret.
 3. Seed the page templates (each page opens in the editor with its locked sections when it has none, so this is a convenience).
 4. A media picker over the Asset Library for image fields and portraits.
 5. Email to the applicant and the triage owner once stream N lands.

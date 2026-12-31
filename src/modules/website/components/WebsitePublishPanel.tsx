@@ -8,6 +8,8 @@ import { Button } from '@/core/components/ui/button';
 import { Banner } from '@/shared/components/data-display';
 import { useResilientSubscription } from '@/shared/hooks/useResilientSubscription';
 import { publishWebsiteNow, subscribeToWebsitePublishStatus, type WebsitePublishStatus } from '../services/websiteContentService';
+import { subscribeToWebsitePublishing } from '../services/websiteLaunchService';
+import { WebsiteLaunchSwitch } from './WebsiteLaunchSwitch';
 
 const when = (ms?: number) =>
   ms ? new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
@@ -15,6 +17,8 @@ const when = (ms?: number) =>
 export function WebsitePublishPanel() {
   const [status, setStatus] = useState<WebsitePublishStatus | null | undefined>(undefined);
   const [loadError, setLoadError] = useState<Error | null>(null);
+  const [on, setOn] = useState<boolean | null>(null);
+  const [launchError, setLaunchError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -34,6 +38,22 @@ export function WebsitePublishPanel() {
     );
   }, []);
 
+  useResilientSubscription((health) => {
+    let failed = false;
+    return subscribeToWebsitePublishing(
+      (next) => {
+        if (!failed) health.ok();
+        setLaunchError(null);
+        setOn(next);
+      },
+      (err) => {
+        failed = true;
+        setLaunchError(err);
+        health.fail();
+      },
+    );
+  }, []);
+
   const publish = async () => {
     setBusy(true);
     setActionError(null);
@@ -48,7 +68,7 @@ export function WebsitePublishPanel() {
 
   const running = status?.state === 'running';
   const last = status?.lastResult;
-  const failed = !running && last && last.status !== 'SUCCESS';
+  const failed = on === true && !running && last && last.status !== 'SUCCESS';
 
   return (
     <section className="space-y-3">
@@ -63,10 +83,12 @@ export function WebsitePublishPanel() {
             {status && !running && !status.lastSuccessAtMs && !failed && 'The site has not been published from ZeusOS yet.'}
           </p>
         </div>
-        <Button type="button" variant="outline" disabled={busy || running || status === undefined} onClick={() => void publish()}>
+        <Button type="button" variant="outline" disabled={busy || running || status === undefined || on !== true} onClick={() => void publish()}>
           Publish now
         </Button>
       </div>
+      <WebsiteLaunchSwitch on={on} />
+      {launchError && <Banner tone="danger" title="Could not load the public website setting" message={launchError.message} />}
       {loadError && <Banner tone="danger" title="Could not load publishing status" message={loadError.message} />}
       {actionError && <Banner tone="danger" title="Could not start publishing" message={actionError} />}
       {failed && (

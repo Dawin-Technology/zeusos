@@ -3,8 +3,9 @@
  * expired job drops off, and on request. The build itself is the Cloud Build
  * trigger on the Zeus Group website repo (its cloudbuild.yaml); this starts it
  * and records how it ended on `website_publish/status`. Decisions live in
- * lib/websitePublishPlan.js. Until that repo and trigger exist, a start fails and
- * the status says so (`NOT_STARTED`); nothing else depends on it.
+ * lib/websitePublishPlan.js. Nothing starts until an admin turns publishing on
+ * (`systemSettings/websiteLaunch`); the site's own live build checks the same switch.
+ * A build that cannot start is recorded as `NOT_STARTED`.
  * Ported from DawinOS website/websitePublish.js.
  *
  * Setup, once: scripts/website-publish/setup.sh.
@@ -28,6 +29,7 @@ if (!admin.apps.length) admin.initializeApp();
 const REGION = 'europe-west1';
 const CALL_OPTIONS = { region: REGION, cors: ALLOWED_ORIGINS, memory: '256MiB' };
 const statusRef = () => admin.firestore().collection('website_publish').doc('status');
+const launchRef = () => admin.firestore().collection('systemSettings').doc('websiteLaunch');
 const previewRef = () => admin.firestore().collection('website_publish').doc('preview');
 const HOSTING_SITE = 'zeusgroup-web';
 
@@ -54,11 +56,15 @@ async function runTrigger(triggerName = plan.TRIGGER_NAME, substitutions = undef
 async function requestPublish(reason) {
   const ref = statusRef();
   const decision = await admin.firestore().runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const out = plan.planRequest({ status: snap.data(), reason, nowMs: Date.now() });
-    tx.set(ref, out.patch, { merge: true });
+    const [snap, launch] = await tx.getAll(ref, launchRef());
+    const out = plan.planRequest({ status: snap.data(), reason, nowMs: Date.now(), on: plan.publishingIsOn(launch.data()) });
+    if (out.patch) tx.set(ref, out.patch, { merge: true });
     return out;
   });
+  if (decision.held) {
+    logger.info('[websitePublish] not started: publishing is off', { reason });
+    return { started: false, held: true };
+  }
   if (!decision.start) return { started: false };
   try {
     const buildId = await runTrigger();
@@ -134,7 +140,7 @@ exports.publishWebsiteNow = onCall(CALL_OPTIONS, async (request) => {
   await websiteEditor(request.auth, 'publish the website');
   const out = await requestPublish('requested in ZeusOS');
   if (out.error) throw new HttpsError('failed-precondition', out.error);
-  return { started: out.started };
+  return { started: out.started, held: out.held === true };
 });
 
 exports.previewWebsiteDraft = onCall(CALL_OPTIONS, async (request) => {
