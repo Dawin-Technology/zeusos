@@ -14,8 +14,14 @@ const PREVIEW_TRIGGER_NAME = 'zeus-website-preview';
 const PREVIEW_CHANNEL = 'review';
 const FAILED_STATUSES = Object.freeze(['FAILURE', 'INTERNAL_ERROR', 'TIMEOUT', 'CANCELLED', 'EXPIRED']);
 
-/** What to do about a request to publish, given the stored status. */
-function planRequest({ status, reason, nowMs }) {
+/** `systemSettings/websiteLaunch`: only an explicit yes lets the site go to its public address. */
+function publishingIsOn(launch) {
+  return launch?.publicSite === true;
+}
+
+/** What to do about a request to publish, given the stored status. Held: publishing is switched off. */
+function planRequest({ status, reason, nowMs, on }) {
+  if (on !== true) return { start: false, held: true, patch: null };
   const startedMs = status?.startedAtMs || 0;
   if (status?.state === 'running' && nowMs - startedMs < STALE_BUILD_MS) {
     return { start: false, patch: { rebuildRequested: true, rebuildReason: reason } };
@@ -104,4 +110,5 @@ module.exports = {
   planRequest,
   planStartFailed,
   publishedChanged,
+  publishingIsOn,
 };

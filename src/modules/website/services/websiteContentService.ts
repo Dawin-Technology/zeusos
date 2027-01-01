@@ -94,8 +94,9 @@ export function subscribeToWebsitePublishStatus(onData: (status: WebsitePublishS
   );
 }
 
-export async function publishWebsiteNow(): Promise<{ started: boolean }> {
-  const res = await httpsCallable<unknown, { started: boolean }>(websiteFunctions, 'publishWebsiteNow')({});
+/** `held`: publishing is switched off, so nothing started. */
+export async function publishWebsiteNow(): Promise<{ started: boolean; held?: boolean }> {
+  const res = await httpsCallable<unknown, { started: boolean; held?: boolean }>(websiteFunctions, 'publishWebsiteNow')({});
   return res.data;
 }
 

@@ -4,21 +4,27 @@ const plan = require('../../src/website/lib/websitePublishPlan');
 
 const NOW = 10 * 60 * 60 * 1000;
 
+test('nothing starts until publishing is switched on, and only a plain yes counts', () => {
+  for (const launch of [undefined, null, {}, { publicSite: false }, { publicSite: 'true' }, { publicSite: 1 }]) assert.equal(plan.publishingIsOn(launch), false);
+  assert.equal(plan.publishingIsOn({ publicSite: true }), true);
+  for (const on of [false, undefined]) assert.deepEqual(plan.planRequest({ status: undefined, reason: 'r', nowMs: NOW, on }), { start: false, held: true, patch: null });
+});
+
 test('a request starts a build when none is running', () => {
-  const out = plan.planRequest({ status: undefined, reason: 'r', nowMs: NOW });
+  const out = plan.planRequest({ status: undefined, reason: 'r', nowMs: NOW, on: true });
   assert.equal(out.start, true);
   assert.equal(out.patch.state, 'running');
 });
 
 test('a request during a build asks for one more instead of a second build', () => {
-  const out = plan.planRequest({ status: { state: 'running', startedAtMs: NOW - 1000 }, reason: 'r', nowMs: NOW });
+  const out = plan.planRequest({ status: { state: 'running', startedAtMs: NOW - 1000 }, reason: 'r', nowMs: NOW, on: true });
   assert.equal(out.start, false);
   assert.equal(out.patch.rebuildRequested, true);
   assert.equal(out.patch.state, undefined);
 });
 
 test('a build that lost its finish event does not block publishing forever', () => {
-  const out = plan.planRequest({ status: { state: 'running', startedAtMs: NOW - plan.STALE_BUILD_MS }, reason: 'r', nowMs: NOW });
+  const out = plan.planRequest({ status: { state: 'running', startedAtMs: NOW - plan.STALE_BUILD_MS }, reason: 'r', nowMs: NOW, on: true });
   assert.equal(out.start, true);
 });
 

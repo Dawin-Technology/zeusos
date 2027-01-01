@@ -1,11 +1,13 @@
 import '@testing-library/jest-dom/vitest';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import WebsiteSettingsPage from '../WebsiteSettingsPage';
 import { saveWebsiteFormSettings } from '../../services/websiteFormsService';
+import { setWebsitePublishing } from '../../services/websiteLaunchService';
 
 let publishStatus: unknown = null;
+let publishingOn = false;
 
 vi.mock('../../services/websiteContentService', () => ({
   subscribeToWebsiteContent: (onData: (rows: unknown[]) => void) => {
@@ -30,6 +32,14 @@ vi.mock('../../services/websiteFormsService', () => ({
   saveWebsiteFormSettings: vi.fn(),
 }));
 
+vi.mock('../../services/websiteLaunchService', () => ({
+  subscribeToWebsitePublishing: (onData: (on: boolean) => void) => {
+    onData(publishingOn);
+    return () => undefined;
+  },
+  setWebsitePublishing: vi.fn().mockResolvedValue(undefined),
+}));
+
 vi.mock('@/shared/people', () => ({
   EmployeePicker: ({ label, value }: { label: string; value?: string }) => <p>{label}: {value}</p>,
 }));
@@ -38,6 +48,22 @@ describe('WebsiteSettingsPage', () => {
   it('names who takes website enquiries', () => {
     render(<MemoryRouter><WebsiteSettingsPage /></MemoryRouter>);
     expect(screen.getByText('Triage owner for website enquiries: u1')).toBeInTheDocument();
+  });
+
+  it('keeps the website private until an admin turns it on and confirms', async () => {
+    render(<MemoryRouter><WebsiteSettingsPage /></MemoryRouter>);
+    expect(screen.getByText('Public website: off')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Publish now' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect(setWebsitePublishing).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Confirm public website' })).getByRole('button', { name: 'Cancel' }));
+    expect(setWebsitePublishing).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Make the website public' }));
+    expect(setWebsitePublishing).toHaveBeenCalledWith(true);
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Confirm public website' })).toBeNull());
   });
 
   it('keeps enquiries until an admin picks a period and confirms it', () => {
@@ -65,6 +91,7 @@ describe('WebsiteSettingsPage', () => {
   });
 
   it('says a failed update left the live site unchanged, and blocks a second build while one runs', () => {
+    publishingOn = true;
     publishStatus = { state: 'idle', lastSuccessAtMs: 1, lastResult: { status: 'FAILURE', message: 'Build step 3 failed', logUrl: 'https://log', finishedAtMs: 2 } };
     const { unmount } = render(<MemoryRouter><WebsiteSettingsPage /></MemoryRouter>);
     expect(screen.getByText(/The live site is unchanged/)).toBeInTheDocument();
